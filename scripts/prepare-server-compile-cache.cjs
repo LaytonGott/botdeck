@@ -69,4 +69,19 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
   if (result.status !== 0)
     throw new Error(`Server compile cache generation failed: ${result.error || result.stderr}`);
   console.log("[server-compile-cache] Prepared server bytecode with packaged Electron");
+  // BotDeck local build: after that run, Windows can keep the .exe locked for a while
+  // (scanner or exiting helper), and the next step rewrites its resources. Wait until writable.
+  if (electronPlatformName === "win32") {
+    const deadline = Date.now() + 120000;
+    for (;;) {
+      try {
+        fs.closeSync(fs.openSync(executable, "r+"));
+        break;
+      } catch (error) {
+        if (error.code !== "EBUSY" && error.code !== "EPERM") throw error;
+        if (Date.now() > deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+  }
 };

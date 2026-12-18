@@ -31,9 +31,10 @@ export interface DesktopAppActivationDependencies {
     workspaceRoot: string,
   ) => Promise<ProjectId>;
   readonly waitForProject: (projectRef: ScopedProjectRef) => Promise<void>;
-  readonly openThread: (
-    projectRef: ScopedProjectRef,
-  ) => Promise<{ readonly threadId: ThreadId } | null>;
+  /** BotDeck is Bots only: the folder becomes a project the bots can use, and the app shows Bots. */
+  readonly openBots: (projectRef: ScopedProjectRef) => Promise<void>;
+  /** The protocol still names a thread, which Bots mode never opens; the CLI reads only `ok`. */
+  readonly newThreadId: () => ThreadId;
 }
 
 function failure(
@@ -85,35 +86,25 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "project-create-failed",
-        errorMessage(error, "T3 Code could not add the project."),
+        errorMessage(error, "BotDeck could not add the project."),
       );
     }
   }
 
   try {
-    const opened = await dependencies.openThread({
-      environmentId: target.environmentId,
-      projectId,
-    });
-    if (opened === null) {
-      return failure(
-        request.requestId,
-        "thread-open-failed",
-        "T3 Code could not open a new thread for the project.",
-      );
-    }
+    await dependencies.openBots({ environmentId: target.environmentId, projectId });
     return {
       version: 1,
       requestId: request.requestId,
       ok: true,
       projectId,
-      threadId: opened.threadId,
+      threadId: dependencies.newThreadId(),
     };
   } catch (error) {
     return failure(
       request.requestId,
       "thread-open-failed",
-      errorMessage(error, "T3 Code could not open a new thread for the project."),
+      errorMessage(error, "BotDeck could not open Bots for the project."),
     );
   }
 }

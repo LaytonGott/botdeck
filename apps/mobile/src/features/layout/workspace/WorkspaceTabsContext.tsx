@@ -20,6 +20,7 @@ import {
   type WorkspaceTabsAction,
   type WorkspaceTabsState,
 } from "./workspace-tabs-state";
+import { selectedWorkspaceTabAtom, workspaceTabOpenedAtom } from "./workspace-selection-store";
 
 // The context carries no tab state, so its value survives tab switches. Every mounted tab reads it,
 // and a value that changed per switch re-rendered all of them, hidden ones included.
@@ -84,6 +85,7 @@ function resolveWorkspaceTabsSelection(
 function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   const stored = Atom.make(initialWorkspaceTabsState(selectedTab));
   const scrollOffsets: Record<WorkspaceSearchTab, number> = {
+    bots: 0,
     threads: 0,
     pullRequests: 0,
     issues: 0,
@@ -91,11 +93,26 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     usage: 0,
     settings: 0,
   };
+  const resolved = Atom.make((get) =>
+    resolveWorkspaceTabsSelection(get(stored), get(mobilePreferencesAtom)),
+  );
   return {
     stored,
-    resolved: Atom.make((get) =>
-      resolveWorkspaceTabsSelection(get(stored), get(mobilePreferencesAtom)),
-    ),
+    resolved,
+    // A link or notification opens a chat without its roster, so it selects the chat's tab here;
+    // commands above this provider read the selection back from the store.
+    navigationSync: Atom.make((get) => {
+      get.subscribe(resolved, (state) => get.set(selectedWorkspaceTabAtom, state.selectedTab), {
+        immediate: true,
+      });
+      get.subscribe(workspaceTabOpenedAtom, (opened) => {
+        if (!opened) return;
+        get.set(
+          stored,
+          workspaceTabsReducer(get.once(resolved), { type: "select", tab: opened.tab }),
+        );
+      });
+    }),
     getScrollOffset: (tab: WorkspaceSearchTab) => scrollOffsets[tab],
     recordScrollOffset: (tab: WorkspaceSearchTab, offset: number) => {
       scrollOffsets[tab] = offset;
@@ -112,6 +129,7 @@ export function WorkspaceTabsProvider(props: {
   const [model] = useState(() => createWorkspaceTabsModel(props.initialTab));
   // Keeps the tab state alive without re-rendering this provider on each change.
   useAtomMount(model.resolved);
+  useAtomMount(model.navigationSync);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const dispatch = (action: WorkspaceTabsAction) => {
     registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));

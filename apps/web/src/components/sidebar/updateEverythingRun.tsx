@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import { useAtomValue } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -67,7 +68,7 @@ export function settleUpdateRunMachine(
       ? {
           ...machine,
           result: failure === null ? "done" : "failed",
-          failure,
+          failure: brandOptional(failure),
           ...(serverUpdated ? { server: null } : {}),
           ...(providerFailure === undefined ? {} : { providerFailure }),
         }
@@ -441,7 +442,7 @@ export function startDesktopUpdateLaunchNotice(): () => void {
           type: "error",
           title: m(msg("Update did not apply")),
           description: m(
-            msg`T3 Code is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
+            msg`BotDeck is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
           ),
         }),
       );

@@ -10,7 +10,7 @@ const semver = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("electron-updater"),
 )("semver") as { parse: (version: string) => ProviderArgs[1]["currentVersion"] };
 
-const REPO = "/pingdotgg/t3code";
+const REPO = "/LaytonGott/botdeck";
 const nightly = (build: number) => `v0.1.10-nightly.20261112.${build}`;
 
 const atomFeed = (tags: ReadonlyArray<string>) =>
@@ -38,13 +38,14 @@ const offeredRelease = async (
       return JSON.stringify({ tag_name: pointerTag, name: pointerTag, body: "pointer notes" });
     }
     const manifest = /\/releases\/download\/v([^/]+)\/nightly\.yml$/.exec(path ?? "");
-    if (manifest) return `version: ${manifest[1]}\npath: T3-Code.exe\nsha512: abc\n`;
+    if (manifest)
+      return `version: ${manifest[1]}\npath: BotDeck-Setup-1.1.0-x64.exe\nsha512: abc\n`;
     apiScans += 1;
     if (listedTag instanceof Error) throw listedTag;
     return JSON.stringify(listedTag ? [{ tag_name: listedTag, body: "API notes" }] : []);
   };
   const provider = new GitHubProvider(
-    { provider: "github", owner: "pingdotgg", repo: "t3code" },
+    { provider: "github", owner: "LaytonGott", repo: "botdeck" },
     // Only the four fields the provider reads; a real AppUpdater needs Electron.
     {
       allowPrerelease: true,
@@ -61,6 +62,29 @@ const offeredRelease = async (
   const { tag, releaseNotes } = await provider.getLatestVersion();
   return { tag, releaseNotes, apiScans };
 };
+
+it("resolves the stable Windows installer from BotDeck Releases", async () => {
+  const request = async ({ path }: { path: string }) => {
+    if (path === `${REPO}/releases.atom`) return atomFeed(["v1.1.0"]);
+    if (path === `${REPO}/releases/latest`) return JSON.stringify({ tag_name: "v1.1.0" });
+    if (path === `${REPO}/releases/download/v1.1.0/latest.yml`) {
+      return "version: 1.1.0\npath: BotDeck-Setup-1.1.0-x64.exe\nsha512: abc\n";
+    }
+    throw new Error(path);
+  };
+  const provider = new GitHubProvider(
+    { provider: "github", owner: "LaytonGott", repo: "botdeck" },
+    { allowPrerelease: false, currentVersion: semver.parse("1.0.0") } as ProviderArgs[1],
+    {
+      platform: "win32",
+      isUseMultipleRangeRequest: false,
+      executor: { request },
+    } as ProviderArgs[2],
+  );
+  expect(provider.resolveFiles(await provider.getLatestVersion())[0]?.url.href).toBe(
+    "https://github.com/LaytonGott/botdeck/releases/download/v1.1.0/BotDeck-Setup-1.1.0-x64.exe",
+  );
+});
 
 // What filled releases.atom on 2026-11-12: ten tags, none of them a nightly.
 const crowdedFeed = Array.from({ length: 10 }, (_, i) => `v0.1.10-preview.20261112.${4550 + i}`);

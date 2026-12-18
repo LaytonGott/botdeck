@@ -14,6 +14,9 @@ import * as DesktopUserData from "./DesktopUserData.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
 const COMMIT_HASH_DISPLAY_LENGTH = 12;
+const ABOUT_FORK_NOTICE =
+  "BotDeck is an unofficial fork of T3 Code. It is not made or endorsed by T3 Tools.";
+const ABOUT_COPYRIGHT = `${ABOUT_FORK_NOTICE}\nMIT License. Copyright (c) 2026 T3 Tools Inc.`;
 
 const AppPackageMetadata = Schema.Struct({
   t3codeCommitHash: Schema.optional(Schema.String),
@@ -23,10 +26,7 @@ const decodeAppPackageMetadata = Schema.decodeEffect(Schema.fromJsonString(AppPa
 export class DesktopAppIdentity extends Context.Service<
   DesktopAppIdentity,
   {
-    readonly resolveUserDataPath: Effect.Effect<
-      string,
-      DesktopUserData.DesktopUserDataInitializationError
-    >;
+    readonly resolveUserDataPath: Effect.Effect<string>;
     readonly configure: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopAppIdentity") {}
@@ -44,7 +44,7 @@ export const make = Effect.gen(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  const userDataContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const userDataContext = yield* Effect.context<Path.Path>();
   const commitHashCache = yield* Ref.make<Option.Option<Option.Option<string>>>(Option.none());
 
   const resolveEmbeddedCommitHash = Effect.gen(function* () {
@@ -99,6 +99,7 @@ export const make = Effect.gen(function* () {
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,
       version: Option.getOrElse(commitHash, () => "unknown"),
+      copyright: ABOUT_COPYRIGHT,
     });
 
     if (environment.platform === "win32") {

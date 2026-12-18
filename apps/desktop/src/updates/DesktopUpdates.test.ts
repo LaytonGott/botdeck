@@ -91,6 +91,39 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect("disables checks without a BotDeck feed even in a GitHub build environment", () => {
+    const harness = makeHarness({
+      env: { GITHUB_REPOSITORY: "pingdotgg/t3code", BOTDECK_DESKTOP_MOCK_UPDATES: "false" },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, "disabled");
+        assert.isFalse((yield* updates.check("menu")).checked);
+        assert.equal(harness.checkCount(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect.each([
+    { cache: "t3code-updater", status: "disabled" },
+    { cache: "botdeck-updater", status: "idle" },
+  ] as const)("recognizes the update manifest for $cache", ({ cache, status }) => {
+    const harness = makeHarness({
+      env: { BOTDECK_DESKTOP_MOCK_UPDATES: "false" },
+      platform: "win32",
+      updateManifest: `provider: github\nowner: LaytonGott\nrepo: botdeck\nupdaterCacheDirName: ${cache}`,
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, status);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>
@@ -524,6 +557,25 @@ describe("DesktopUpdates", () => {
 
         const changedState = yield* updates.setChannel("nightly");
         assert.equal(changedState.channel, "nightly");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("keeps Download available after opening a read-only Mac install's release page", () => {
+    const harness = makeHarness({
+      platform: "darwin",
+      downloadUpdate: Effect.succeed("manual" as const),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        const result = yield* updates.download;
+        assert.isTrue(result.accepted);
+        assert.isFalse(result.completed);
+        assert.equal(result.state.status, "available");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -1492,8 +1544,11 @@ describe("DesktopUpdates under a managed policy", () => {
   it.effect("updates from the administrator's feed", () => {
     const harness = makeHarness({
       // Any user can set the mock flag; it must not redirect a managed feed.
-      env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
-      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      env: {
+        BOTDECK_DESKTOP_MOCK_UPDATES: "true",
+        BOTDECK_DESKTOP_UPDATE_URL: "https://updates.example.com/botdeck",
+      },
+      policy: managed({ feedUrl: "https://updates.example.com/botdeck" }),
     });
 
     return Effect.scoped(
@@ -1502,7 +1557,7 @@ describe("DesktopUpdates under a managed policy", () => {
         yield* updates.configure;
         assert.equal((yield* updates.getState).status, "idle");
         assert.deepEqual(harness.feedUrls(), [
-          { provider: "generic", url: "https://updates.example.com/t3code" },
+          { provider: "generic", url: "https://updates.example.com/botdeck" },
         ]);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -1510,7 +1565,8 @@ describe("DesktopUpdates under a managed policy", () => {
 
   it.effect("shows the mirror's notes for a release name without its version", () => {
     const harness = makeHarness({
-      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      env: { BOTDECK_DESKTOP_UPDATE_URL: "https://updates.example.com/botdeck" },
+      policy: managed({ feedUrl: "https://updates.example.com/botdeck" }),
     });
 
     return Effect.scoped(
@@ -1552,7 +1608,8 @@ describe("DesktopUpdates under a managed policy", () => {
     const harness = makeHarness({
       appVersion: "1.2.4-nightly.20261027.1",
       savedChannel: "latest",
-      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/t3code" }),
+      env: { BOTDECK_DESKTOP_UPDATE_URL: "https://updates.example.com/botdeck" },
+      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/botdeck" }),
     });
 
     return Effect.scoped(
@@ -1574,7 +1631,7 @@ describe("DesktopUpdates under a managed policy", () => {
     const harness = makeHarness({
       appVersion: "1.2.3-nightly.20261028.1",
       env: { T3CODE_DISABLE_AUTO_UPDATE: "true" },
-      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/t3code" }),
+      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/botdeck" }),
     });
 
     return Effect.scoped(
@@ -1591,8 +1648,8 @@ describe("DesktopUpdates under a managed policy", () => {
   it.effect("holds a nightly install until its user switches to stable", () => {
     const harness = makeHarness({
       appVersion: "1.2.3-nightly.20261028.1",
-      // A managed app ignores the mock feed, so give it a real one.
-      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/t3code" }),
+      env: { BOTDECK_DESKTOP_UPDATE_URL: "https://updates.example.com/botdeck" },
+      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/botdeck" }),
     });
 
     return Effect.scoped(

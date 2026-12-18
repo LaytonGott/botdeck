@@ -166,7 +166,7 @@ describe("React Compiler coverage", () => {
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
-  it.each(sourceFiles)("compiles %s", (file) => {
+  it.each(sourceFiles)("compiles apps/mobile/%s", (file) => {
     const bailouts = compilerBailouts(file);
     if (file in KNOWN_BAILOUTS) {
       expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);

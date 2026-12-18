@@ -17,6 +17,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   comparisonBase,
+  compilerCoverageSelection,
+  verifyCompilerReport,
   defaultConcurrency,
   docReaderTests,
   gitLines,
@@ -30,6 +32,36 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 const GiB = 1024 ** 3;
 
 describe("check:changed", () => {
+  it.each([
+    "apps/web/src/bots/avatar/BotAvatarFace.tsx",
+    "apps/mobile/src/features/threads/ThreadFeed.tsx",
+  ])("selects the repo-relative compiler case for %s from a Windows path", (file) => {
+    const native = NodePath.win32.normalize(file);
+    const selection = compilerCoverageSelection([native], [native], new Set());
+    assert.lengthOf(selection, 1);
+    const pattern = new RegExp(selection.flatMap((app) => app.pattern).join("|"));
+    expect(`React Compiler coverage compiles ${file}`).toMatch(pattern);
+    expect(`React Compiler coverage compiles ${file}.other.tsx`).not.toMatch(pattern);
+  });
+
+  it.effect("fails when the changed compiler case was skipped even if another case passed", () =>
+    Effect.gen(function* () {
+      const file = "apps/mobile/src/features/threads/ThreadFeed.tsx";
+      const report = JSON.stringify({
+        testResults: [
+          {
+            assertionResults: [
+              { title: `compiles ${file}`, status: "pending" },
+              { title: "Metro's transformer applies the compiler", status: "passed" },
+            ],
+          },
+        ],
+      });
+      const error = yield* verifyCompilerReport(report, [file]).pipe(Effect.flip);
+      expect(error).toContain(`React Compiler cases did not run: ${file}`);
+    }),
+  );
+
   it("bounds the default concurrency by the scarcer of cores and available memory", () => {
     assert.strictEqual(defaultConcurrency(32, 128 * GiB), 16);
     assert.strictEqual(defaultConcurrency(32, 20 * GiB), 3);

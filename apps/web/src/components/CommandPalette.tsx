@@ -1,3 +1,4 @@
+import { brandText } from "~/bots/branding/brandText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -137,6 +138,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useOpenBotsCommandItem } from "../bots/entry/botsCommand";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -208,6 +210,8 @@ import {
   ADDON_ICON_CLASS,
   browseInputEndPaddingClass,
   buildBrowseGroups,
+  botDeckPaletteItems,
+  botDeckPaletteSearch,
   buildRootGroups,
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
@@ -552,6 +556,7 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const openBotsItem = useOpenBotsCommandItem();
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -595,7 +600,8 @@ function OpenCommandPaletteDialog(props: {
     query: deferredQuery,
   });
   const currentView = viewStack.at(-1)?.view ?? null;
-  const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
+  // BotDeck lists no threads, so the palette never searches them on the server.
+  const threadSearchQuery = "";
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
@@ -745,7 +751,7 @@ function OpenCommandPaletteDialog(props: {
           isPrimary,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
           isConnected: canCreateProjectInEnvironment(environment.connection.phase),
-          status: connectionStatusText(environment.connection, messages),
+          status: brandText(connectionStatusText(environment.connection, messages)),
         };
       });
 
@@ -1523,7 +1529,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
-      description: gt`An agent investigates a T3 Code problem and helps file an issue`,
+      description: gt`An agent investigates a BotDeck problem and helps file an issue`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1863,7 +1869,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-    title: gt`Use T3 Code in another app (MCP)`,
+    title: gt`Use BotDeck in another app (MCP)`,
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(
@@ -1875,6 +1881,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push(openBotsItem);
   if (workflowsReachable) {
     actionItems.push({
       kind: "action",
@@ -1983,7 +1990,11 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const paletteActionItems = botDeckPaletteItems(actionItems);
+  const rootGroups = buildRootGroups(
+    { actionItems: paletteActionItems, recentThreadItems: botDeckPaletteItems(recentThreadItems) },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2016,7 +2027,7 @@ function OpenCommandPaletteDialog(props: {
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
   const searchedGroups = filterCommandPaletteGroups(
-    {
+    botDeckPaletteSearch({
       activeGroups,
       query: deferredQuery,
       isInSubmenu: currentView !== null,
@@ -2024,7 +2035,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(paletteActionItems, deferredQuery),
             },
           }
         : {}),
@@ -2056,7 +2067,7 @@ function OpenCommandPaletteDialog(props: {
           : allThreadItems,
       threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
       now: searchNow,
-    },
+    }),
     messages,
   );
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.

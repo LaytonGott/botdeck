@@ -4,6 +4,9 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
+  getCommandPaletteInputPlaceholder,
+  botDeckPaletteItems,
+  botDeckPaletteSearch,
   newThreadNoProjectIndex,
   buildNestedSearchItems,
   resolveCommandPaletteProject,
@@ -17,6 +20,10 @@ import {
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
 } from "./CommandPalette.logic";
+
+it("describes the root palette search scope", () => {
+  expect(getCommandPaletteInputPlaceholder("root")).toBe("Search commands and settings...");
+});
 
 describe("linked pull request thread navigation", () => {
   it("keeps archived relations searchable and routes them through the PR environment", async () => {
@@ -1001,5 +1008,70 @@ describe("newThreadNoProjectIndex", () => {
   it("keeps a pinned or current scratch project in its own place", () => {
     expect(newThreadNoProjectIndex([entry(false, true, true), entry()])).toBe(0);
     expect(newThreadNoProjectIndex([entry(true), entry(true, false, true), entry()])).toBe(1);
+  });
+});
+
+describe("BotDeck palette", () => {
+  const item = (value: string, title: string) => ({
+    kind: "action" as const,
+    value,
+    searchTerms: [title],
+    title,
+    icon: null,
+    run: async () => {},
+  });
+  const KEPT = [
+    item("action:bots", "Open Bots"),
+    item("action:settings", "Open settings"),
+    item("action:usage", "Open usage"),
+    item("action:change-theme", "Change theme"),
+    item("action:workspace-focus:next", "Focus next area"),
+    item("action:port-forwards", "Forwarded ports"),
+    item("port-forward:local:3000", "Forwarded port 3000"),
+  ];
+  const REMOVED = [
+    item("action:new-thread", "New thread"),
+    item("action:new-thread-in", "New thread in..."),
+    item("action:new-thread-without-project", "New thread without a project"),
+    item("action:new-project", "New project"),
+    item("action:add-project", "Add project"),
+    item("action:add-project:wsl-folder", "Open WSL folder"),
+    item("action:open-file-picker", "Go to file"),
+    item("action:search-project-contents", "Search project contents"),
+    item("action:pull-requests", "Open pull requests"),
+    item("action:issues", "Open issues"),
+    item("action:workflows", "Open workflows"),
+    item("action:triage", "Triage an issue"),
+    item("action:project-settings", "Project settings"),
+    item("action:project-pin", "Pin project"),
+    item("action:use-in-another-app", "Use T3 Code in another app (MCP)"),
+    item("action:copy-thread-reference", "Copy thread reference"),
+    item("action:link-pull-request", "Link pull request to thread"),
+  ];
+
+  it("keeps Open Bots, Settings, Usage and connections, and drops every way into Code", () => {
+    expect(botDeckPaletteItems([...REMOVED, ...KEPT]).map(({ value }) => value)).toEqual(
+      KEPT.map(({ value }) => value),
+    );
+  });
+
+  it("searches no threads or projects, even when they match", () => {
+    const groups = filterCommandPaletteGroups(
+      botDeckPaletteSearch({
+        activeGroups: [{ value: "actions", label: "Actions", items: KEPT }],
+        query: "open",
+        isInSubmenu: false,
+        projectSearchItems: [item("project:local:open-app", "Open app")],
+        threadSearchItems: [item("thread:local:thread-1", "Open the door")],
+        threadMessageItems: [item("thread:local:thread-2", "Open a PR")],
+        now: 0,
+      }),
+    );
+    expect(groups.map((group) => group.value)).toEqual(["actions"]);
+    expect(groups[0]!.items.map(({ value }) => value).toSorted()).toEqual([
+      "action:bots",
+      "action:settings",
+      "action:usage",
+    ]);
   });
 });

@@ -27,7 +27,7 @@ export function NotificationSettings() {
       {...searchableSetting("thread-notifications")}
       description={
         permissionMessage ??
-        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.`
+        gt`Get an alert on this device when a bot finishes, fails, or needs your attention.`
       }
       control={
         <Select

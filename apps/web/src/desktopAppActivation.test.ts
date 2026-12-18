@@ -30,13 +30,14 @@ function dependencies(
     }),
     createProject: vi.fn(async () => createdProjectId),
     waitForProject: vi.fn(async () => undefined),
-    openThread: vi.fn(async () => ({ threadId })),
+    openBots: vi.fn(async () => undefined),
+    newThreadId: () => threadId,
     ...overrides,
   };
 }
 
 describe("desktop app activation", () => {
-  it("waits for a created project before it opens the thread", async () => {
+  it("waits for a created project before it opens Bots", async () => {
     const order: string[] = [];
     const deps = dependencies({
       findProject: () => null,
@@ -47,16 +48,16 @@ describe("desktop app activation", () => {
       waitForProject: vi.fn(async () => {
         order.push("project-event");
       }),
-      openThread: vi.fn(async () => {
-        order.push("open-thread");
-        return { threadId };
+      openBots: vi.fn(async () => {
+        order.push("open-bots");
       }),
     });
 
     const response = await handleDesktopAppActivationRequest(request, deps);
 
-    expect(order).toEqual(["create", "project-event", "open-thread"]);
-    expect(response).toMatchObject({ ok: true, projectId: createdProjectId });
+    expect(order).toEqual(["create", "project-event", "open-bots"]);
+    expect(response).toMatchObject({ ok: true, projectId: createdProjectId, threadId });
+    expect(deps.openBots).toHaveBeenCalledWith({ environmentId, projectId: createdProjectId });
   });
 
   it("rejects a Windows path when the primary environment is WSL", async () => {

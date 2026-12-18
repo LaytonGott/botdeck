@@ -857,7 +857,7 @@ export function WorktreeCleanupSection() {
 }
 
 /** Retention for logs and captures, and the manual cleanup run, which covers worktrees too. */
-export function StorageCleanupSections() {
+export function StorageCleanupSections({ singleMachine = false }: { singleMachine?: boolean }) {
   const gt = useGT();
   const { scope, connectedEnvironments, targets } = useSettingsScope();
   const scopedSettings = useScopedSettings();
@@ -900,8 +900,18 @@ export function StorageCleanupSections() {
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
       <>
-        <SettingsSection id="storage-artifacts" title={gt`Artifacts and logs`} variant="plain">
-          <StorageCleanupScopeNotice />
+        <SettingsSection
+          id="storage-artifacts"
+          title={gt`Artifacts and logs`}
+          variant={singleMachine ? "grouped" : "plain"}
+        >
+          {singleMachine ? (
+            <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+              {gt`Update this machine to use storage cleanup.`}
+            </p>
+          ) : (
+            <StorageCleanupScopeNotice />
+          )}
         </SettingsSection>
         {databaseStorageNotice}
       </>

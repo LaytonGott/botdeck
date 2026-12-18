@@ -266,7 +266,7 @@ function UnknownWhenVariableWarning({
   return (
     <WarningTooltipIcon label={label} focusable={focusable} className="size-4.5">
       <T>
-        T3 Code does not recognize this condition yet. It can still be saved, but it may not match
+        BotDeck does not recognize this condition yet. It can still be saved, but it may not match
         unless the runtime provides it.
       </T>
     </WarningTooltipIcon>
@@ -1520,7 +1520,7 @@ export function KeybindingsSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const { environment: primaryEnvironment, connectedEnvironments } = useSettingsScope();
+  const { environment: primaryEnvironment, connectedEnvironments, foldScope } = useSettingsScope();
   const canOpenKeybindingsFile = useEnvironmentScope(
     primaryEnvironment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -1700,10 +1700,12 @@ export function KeybindingsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection
         {...searchableSetting("keybindings")}
-        headerAction={!isElectron ? <BrowserKeybindingNotice /> : null}
+        hideTitle={foldScope}
+        headerAction={!foldScope && !isElectron ? <BrowserKeybindingNotice /> : null}
       >
         <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
           <KeybindingsSearchInput query={query} onChange={setQuery} inputRef={searchInputRef} />
+          {foldScope && !isElectron ? <BrowserKeybindingNotice /> : null}
           <Button
             type="button"
             variant="outline"

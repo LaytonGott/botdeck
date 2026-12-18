@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +31,10 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
+
+vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
+  make: () => ({ track: async () => undefined, recover: async () => undefined }),
+}));
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.
 const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function* () {
@@ -142,7 +147,7 @@ function layerPool(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ BOTDECK_HOME: "/test-home" })),
           ),
           Layer.orDie,
         ),

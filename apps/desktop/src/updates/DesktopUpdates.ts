@@ -303,7 +303,11 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
   }
 
   return decodeAppUpdateYmlConfig(entries).pipe(
-    Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
+    Effect.map((config) =>
+      config.provider && config.updaterCacheDirName === "botdeck-updater"
+        ? Option.some(config)
+        : Option.none(),
+    ),
     Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),
   );
 }
@@ -400,6 +404,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const feedUrl = Option.getOrUndefined(config.botdeckUpdateUrl);
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -485,7 +490,8 @@ export const make = Effect.gen(function* () {
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map(
       (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+        (policy.feedUrl === undefined || policy.feedUrl === feedUrl) &&
+        (Option.isSome(appUpdateYmlConfig) || mockUpdates || feedUrl !== undefined),
     ),
   );
 
@@ -727,7 +733,10 @@ export const make = Effect.gen(function* () {
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      if ((yield* electronUpdater.downloadUpdate) === "manual") {
+        yield* setState(state);
+        return { accepted: true, completed: false };
+      }
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -1175,7 +1184,7 @@ export const make = Effect.gen(function* () {
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
             // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
-            policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
+            feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
             info.version,
             state.channel,
             info.releaseDate,
@@ -1375,11 +1384,11 @@ export const make = Effect.gen(function* () {
           provider: "generic",
           url: `http://localhost:${config.mockUpdateServerPort}`,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
+      } else if (feedUrl !== undefined) {
+        // An explicitly configured BotDeck feed replaces the packaged feed.
         yield* electronUpdater.setFeedURL({
           provider: "generic",
-          url: policy.feedUrl,
+          url: feedUrl,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
       }
 
@@ -1444,7 +1453,7 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage: policy.message ?? "Your administrator manages T3 Code updates.",
+          policyMessage: policy.message ?? "Your administrator manages BotDeck updates.",
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.

@@ -110,7 +110,7 @@ const [group] = buildSidebarProjectSnapshots({
   resolveEnvironmentLabel: () => "Desk",
 });
 
-it("shows Boring sidebar device preferences read-only while a project is selected", async () => {
+it("hides the Boring sidebar preferences, since BotDeck shows no thread sidebar", async () => {
   await ensureClientSettingsHydrated();
   await persistClientSettingsPatch(
     { boringSidebarEnabled: true, boringSidebarMultilineRows: false },
@@ -123,7 +123,8 @@ it("shows Boring sidebar device preferences read-only while a project is selecte
     { router: "/settings/labs" },
   );
 
+  await expect.element(screen.getByRole("heading").first()).toBeVisible();
   for (const name of ["Boring sidebar (group by project)", "Two-line folder rows"]) {
-    expect(screen.getByRole("switch", { name }).element().closest("[inert]")).not.toBeNull();
+    await expect.element(screen.getByRole("switch", { name })).not.toBeInTheDocument();
   }
 });

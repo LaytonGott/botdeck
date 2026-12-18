@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -19,6 +20,7 @@ import { copyThreadReference } from "../../lib/copyThreadReference";
 import { m } from "../../i18n/messages";
 import {
   firstWorkspaceDetailOpen,
+  workspaceComposesAtom,
   workspaceHasColumns,
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
@@ -110,9 +112,11 @@ export function HardwareKeyboardCommandProvider({
     getHardwareKeyboardCommandRegistrationVersion,
     getHardwareKeyboardCommandRegistrationVersion,
   );
+  const composes = useAtomValue(workspaceComposesAtom);
   const enabledCommands = useMemo(() => {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
-    commands.add("newTask");
+    if (composes) commands.add("newTask");
+    else commands.delete("newTask");
     commands.add("commandPalette");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
@@ -128,7 +132,7 @@ export function HardwareKeyboardCommandProvider({
     }
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion invalidates the snapshot of the external keyboard-command registry.
-  }, [activeThreadRef, pathname, registrationVersion, navigation]);
+  }, [activeThreadRef, composes, pathname, registrationVersion, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -136,6 +140,8 @@ export function HardwareKeyboardCommandProvider({
         setPaletteOpen(true);
         return;
       }
+      // Both the registered handler and the fallback below would open a draft.
+      if (command === "newTask" && !composes) return;
       if (dispatchHardwareKeyboardCommand(command)) return;
 
       if (command === "copyThreadReference") {
@@ -188,7 +194,7 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [copyTarget, navigation, pathname, showCopyFeedback],
+    [composes, copyTarget, navigation, pathname, showCopyFeedback],
   );
 
   const palette = useMemo(

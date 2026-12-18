@@ -1,8 +1,8 @@
 import { msg, type Msg } from "gt-react-native";
 
-export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
-/** Built, but left out of the tab bar while workflows are a soft launch on web. */
-type UnlistedTab = "workflows";
+export const NAVIGATION_TAB_ORDER = ["bots", "usage"] as const;
+/** T3's lists, built but left out of BotDeck's tab bar. */
+type UnlistedTab = "threads" | "pullRequests" | "issues" | "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
@@ -28,6 +28,7 @@ export function navigationCustomizationAvailable(
 }
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
+  bots: msg({ context: "navigation tab, list of bots" })`Bots`,
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,

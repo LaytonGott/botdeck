@@ -11,9 +11,37 @@ import {
 describe("DesktopEarlyElectronStartup", () => {
   const joinPath = NodePath.posix.join;
 
+  it.each([
+    { isPackaged: true, env: {}, directory: "/home/user/.botdeck" },
+    { isPackaged: true, env: { T3CODE_HOME: "/official" }, directory: "/home/user/.botdeck" },
+    {
+      isPackaged: true,
+      env: { BOTDECK_HOME: "/custom", T3CODE_HOME: "/official" },
+      directory: "/custom",
+    },
+    { isPackaged: false, env: { T3CODE_HOME: "/dev" }, directory: "/dev" },
+  ])(
+    "reads early settings from $directory (packaged=$isPackaged)",
+    ({ isPackaged, env, directory }) => {
+      let settingsPath = "";
+      resolveEarlyLinuxPasswordStorePreference({
+        env,
+        isPackaged,
+        homeDirectory: "/home/user",
+        joinPath,
+        readFileString: (path) => {
+          settingsPath = path;
+          return "{}";
+        },
+      });
+      assert.equal(settingsPath, joinPath(directory, "userdata", "desktop-settings.json"));
+    },
+  );
+
   it("reads the persisted linux password-store preference before Electron is ready", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: { T3CODE_HOME: "/home/user/.t3-test" },
+      isPackaged: true,
+      env: { BOTDECK_HOME: "/home/user/.t3-test" },
       homeDirectory: "/home/user",
       joinPath,
       readFileString: (path) => {
@@ -27,7 +55,8 @@ describe("DesktopEarlyElectronStartup", () => {
 
   it("accepts JSONC in the early desktop settings file", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: { T3CODE_HOME: "/home/user/.t3-test" },
+      isPackaged: true,
+      env: { BOTDECK_HOME: "/home/user/.t3-test" },
       homeDirectory: "/home/user",
       joinPath,
       readFileString: () => `{
@@ -41,6 +70,7 @@ describe("DesktopEarlyElectronStartup", () => {
 
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
+      isPackaged: true,
       env: {},
       homeDirectory: "/home/user",
       joinPath,
@@ -133,7 +163,8 @@ describe("DesktopEarlyElectronStartup", () => {
 
 describe("Linux device scale persistence failures", () => {
   const input = {
-    env: { T3CODE_HOME: "/isolated" },
+    isPackaged: true,
+    env: { BOTDECK_HOME: "/isolated" },
     homeDirectory: "/home/user",
     joinPath: NodePath.posix.join,
   };

@@ -1,3 +1,4 @@
+import { brandText } from "~/bots/branding/brandText";
 import { Spinner } from "~/components/ui/spinner";
 
 import { Toast } from "@base-ui/react/toast";
@@ -72,6 +73,16 @@ export type ThreadToastData = {
 };
 
 type BaseToastManager = ReturnType<typeof Toast.createToastManager<ThreadToastData>>;
+function brandToast<T extends { title?: ReactNode; description?: ReactNode }>(options: T) {
+  return {
+    ...options,
+    ...(typeof options.title === "string" ? { title: brandText(options.title) } : {}),
+    ...(typeof options.description === "string"
+      ? { description: brandText(options.description) }
+      : {}),
+  };
+}
+
 type ToastManagerListener = Parameters<BaseToastManager[" subscribe"]>[0];
 type ToastManagerEvent = Parameters<ToastManagerListener>[0];
 
@@ -93,6 +104,14 @@ function createBufferedToastManager(): BaseToastManager {
   });
   return {
     ...manager,
+    add: (options) => manager.add(brandToast(options)),
+    update: (id, updates) =>
+      manager.update(
+        id,
+        typeof updates === "function"
+          ? (previous) => brandToast(updates(previous))
+          : brandToast(updates),
+      ),
     " subscribe"(listener) {
       listeners.add(listener);
       for (const event of pending.splice(0)) listener(event);

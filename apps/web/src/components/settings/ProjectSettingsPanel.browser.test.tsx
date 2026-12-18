@@ -1,7 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
-import type {
-  DeleteProjectInput,
-  UpdateProjectInput,
+import {
+  planProjectRemoval,
+  type DeleteProjectInput,
+  type UpdateProjectInput,
 } from "@t3tools/client-runtime/state/projects";
 import {
   AuthFilesystemReadScope,
@@ -51,9 +52,15 @@ const state = vi.hoisted(() => ({
       }) => Promise<AsyncResult.Success<void>>
     >(),
   confirm: vi.fn<() => Promise<boolean>>(),
+  countHostedRooms: vi.fn<() => Promise<number>>(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
+}));
+
+vi.mock(import("~/bots/rooms/hostedRooms"), async (original) => ({
+  ...(await original()),
+  countHostedRooms: state.countHostedRooms,
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
@@ -218,6 +225,7 @@ function setup() {
   });
   state.delete.mockResolvedValue(AsyncResult.success(undefined));
   state.confirm.mockResolvedValue(true);
+  state.countHostedRooms.mockResolvedValue(0);
   useComposerDraftStore.setState({ clearProjectDraftThreadId: state.clearDraft });
 }
 
@@ -792,6 +800,33 @@ describe("project settings scope", () => {
       .toBeEnabled();
   });
 });
+
+it.each([0, 2])(
+  "confirms removal with %i hosted rooms and respects cancellation",
+  async (count) => {
+    setup();
+    state.countHostedRooms.mockResolvedValue(count);
+    state.confirm.mockResolvedValue(false);
+    const { confirmationMessage } = planProjectRemoval({
+      members: state.projects,
+      groupMemberCount: state.projects.length,
+      hasOtherMembers: false,
+      displayName: "Shared repo",
+      threads: [],
+    });
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+
+    const warning = "This bot hosts 2 group chats. Removing it removes those chats from Bots.";
+    await vi.waitFor(() =>
+      expect(state.confirm).toHaveBeenCalledWith(
+        count === 0 ? confirmationMessage : `${confirmationMessage}\n\n${warning}`,
+        { variant: "destructive" },
+      ),
+    );
+    expect(state.delete).not.toHaveBeenCalled();
+  },
+);
 
 it("returns to the project overview after removal, clearing the selection but keeping the environment", async () => {
   setup();

@@ -1,3 +1,4 @@
+import { brandText } from "~/bots/branding/brandText";
 import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
 import type {
   DesktopBridge,
@@ -93,20 +94,20 @@ export function getArm64IntelBuildWarningDescription(
   if (action === "download") {
     return resolve(
       msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+        "This Mac has Apple Silicon, but BotDeck is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
       ),
     );
   }
   if (action === "install") {
     return resolve(
       msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+        "This Mac has Apple Silicon, but BotDeck is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
       ),
     );
   }
   return resolve(
     msg(
-      "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+      "This Mac has Apple Silicon, but BotDeck is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
     ),
   );
 }
@@ -173,7 +174,7 @@ export function getDesktopUpdateButtonTooltip(
         }),
       );
     }
-    return state.message ?? resolve(msg("Update failed"));
+    return brandText(state.message ?? resolve(msg("Update failed")));
   }
   // The updater discards every release of the other track, so "up to date" would be false here.
   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
@@ -207,13 +208,13 @@ export function getDesktopUpdateInstallConfirmationMessage(
   const version = state.downloadedVersion ?? state.availableVersion;
   return version
     ? resolve(
-        msg`Install update ${{ version }} and restart T3 Code?
+        msg`Install update ${{ version }} and restart BotDeck?
 
 Any running tasks will be interrupted. Make sure you're ready before continuing.`,
       )
     : resolve(
         msg(
-          "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+          "Install update and restart BotDeck?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
         ),
       );
 }
@@ -222,7 +223,7 @@ export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): 
   if (!result.accepted || result.completed) return null;
   if (typeof result.state.message !== "string") return null;
   const message = result.state.message.trim();
-  return message.length > 0 ? message : null;
+  return message.length > 0 ? brandText(message) : null;
 }
 
 /**
@@ -270,10 +271,10 @@ export function getDesktopUpdateDisabledReason(
   managedDenial?: string,
   resolve: MessageResolver = m,
 ): string | null {
-  if (managedDenial !== undefined) return managedDenial;
+  if (managedDenial !== undefined) return brandText(managedDenial);
   if (!state || (state.enabled && state.status !== "disabled")) return null;
-  return (
-    state.message?.trim() || resolve(msg("Automatic updates are not available in this build."))
+  return brandText(
+    state.message?.trim() || resolve(msg("Automatic updates are not available in this build.")),
   );
 }
 

@@ -5,11 +5,13 @@ import {
 } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
+import { BOTS_PATH } from "../bots/entry/botsCommand";
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
 import { m } from "../i18n/messages";
-import { newProjectId } from "../lib/utils";
+import { newProjectId, newThreadId } from "../lib/utils";
 import { readProjects, waitForProject } from "../state/entities";
 import { useEnvironment } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -18,12 +20,11 @@ import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
-import { useNewThreadHandler } from "./useHandleNewThread";
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
- * existing project opens (and unarchives), a new one is added. Used by `t3 <dir>`
- * activations and folders dropped on the sidebar. `ready` is false until that
+ * existing project is unarchived, a new one is added, and the app shows Bots (BotDeck
+ * has no Code threads to open). Used by `t3 <dir>` activations and folders dropped on the sidebar. `ready` is false until that
  * environment's projects have loaded, so a known folder is not added twice.
  */
 export function useOpenLocalWorkspace() {
@@ -32,7 +33,7 @@ export function useOpenLocalWorkspace() {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const openThread = useNewThreadHandler();
+  const navigate = useNavigate();
   const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironment?.environmentId ?? null);
   const ready =
     localEnvironment?.connection.phase === "connected" &&
@@ -74,14 +75,15 @@ export function useOpenLocalWorkspace() {
           const error = squashAtomCommandFailure(result);
           throw error instanceof Error
             ? error
-            : new Error(m(msg("T3 Code could not add the project.")));
+            : new Error(m(msg("BotDeck could not add the project.")));
         }
         return projectId;
       },
       waitForProject: async (projectRef) => {
         await waitForProject(projectRef);
       },
-      openThread: (projectRef) => {
+      newThreadId,
+      openBots: async (projectRef) => {
         const project = readProjects().find(
           (candidate) =>
             candidate.environmentId === projectRef.environmentId &&
@@ -94,7 +96,7 @@ export function useOpenLocalWorkspace() {
             input: { projectId: projectRef.projectId, archived: false },
           }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
         }
-        return openThread(projectRef);
+        await navigate({ to: BOTS_PATH });
       },
     });
 

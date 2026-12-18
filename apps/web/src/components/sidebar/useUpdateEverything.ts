@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
@@ -77,7 +78,7 @@ export function useUpdateEverything(
     label: environment.label,
     serverConfig: environment.serverConfig,
     connected: environment.connection.phase === "connected",
-    connectionError: connectionErrorText(environment.connection, resolve),
+    connectionError: brandOptional(connectionErrorText(environment.connection, resolve)),
     turnedOff: !environment.entry.enabled,
     hostedByThisApp: isHostedByThisApp(environment),
     canMaintain: canUpdateServer(sessionStates[index]!),

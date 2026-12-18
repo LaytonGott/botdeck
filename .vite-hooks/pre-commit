@@ -1,1 +1,6 @@
-vp staged
+# At most 2 BotDeck tasks run checks at once (bots/scripts/verify-slot.mjs); plain `vp staged` elsewhere.
+if [ -f bots/scripts/verify-slot.mjs ]; then
+  node bots/scripts/verify-slot.mjs -- vp staged
+else
+  vp staged
+fi

@@ -30,6 +30,8 @@ import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
+import { androidListTabNavigationState } from "./workspace-tab-navigation";
+import { currentWorkspaceSelections, workspaceSelectionCheck } from "./workspace-selection-store";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 
@@ -160,19 +162,16 @@ export function AndroidWorkspaceNavigation(props: {
           // The provider renders inside the root stack's layout, so the container's root state is
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
-          // Between list tabs over Home alone the reset changes nothing, but its new state object
-          // still re-renders every screen that reads focus.
-          const alreadyHome =
-            tab !== "settings" &&
-            rootState?.routes.length === 1 &&
-            rootState.routes[0]?.name === "Home";
-          if (root && rootState && !alreadyHome) {
-            navigation.dispatch({
-              ...CommonActions.reset(
-                androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
-              ),
-              target: root.key,
-            });
+          const next = !rootState
+            ? undefined
+            : tab === "settings"
+              ? androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView)
+              : androidListTabNavigationState(rootState, tab, currentWorkspaceSelections(), {
+                  columns: layout.usesSplitView,
+                  check: workspaceSelectionCheck,
+                });
+          if (root && next) {
+            navigation.dispatch({ ...CommonActions.reset(next), target: root.key });
           }
           props.onSelect?.();
         }}

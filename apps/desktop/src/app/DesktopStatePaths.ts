@@ -10,14 +10,22 @@ function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Optio
   return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
 }
 
+export function configuredDesktopHome(
+  isPackaged: boolean,
+  botdeckHome: Option.Option<string>,
+  t3Home: Option.Option<string>,
+) {
+  return Option.orElse(normalizeConfiguredBaseDir(botdeckHome), () =>
+    isPackaged ? Option.none() : normalizeConfiguredBaseDir(t3Home),
+  );
+}
+
 export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
 }): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
-  );
+  return Option.getOrElse(input.t3Home, () => input.joinPath(input.homeDirectory, ".botdeck"));
 }
 
 export function resolveDesktopStateDir(input: {
@@ -26,7 +34,6 @@ export function resolveDesktopStateDir(input: {
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
 }): string {
-  const useDevSubdir =
-    input.isDevelopment && Option.isNone(normalizeConfiguredBaseDir(input.t3Home));
+  const useDevSubdir = input.isDevelopment && Option.isNone(input.t3Home);
   return input.joinPath(input.baseDir, useDevSubdir ? "dev" : "userdata");
 }

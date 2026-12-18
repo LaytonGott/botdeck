@@ -4,7 +4,7 @@ import {
   type SettingsPageTarget,
 } from "../../settings/components/settings-page-targets";
 import { settingsNavigationState } from "../../settings/settings-navigation";
-import type { WorkspaceTab } from "./workspace-tabs-state";
+import { workspaceTabOf, type WorkspaceTab } from "./workspace-tabs-state";
 
 type RouteLike = {
   readonly name: string;
@@ -18,12 +18,41 @@ type IssueSelection = NonNullable<WorkspaceSelections["issues"]>;
 /** Opened when Settings has columns and none of its pages has been opened yet. */
 export const DEFAULT_SETTINGS_PAGE = "SettingsEnvironments" satisfies SettingsPageTarget;
 
+// Android list tabs open on their list alone, except Bots, which reopens its chat beside the roster.
 export function workspaceTabColumns(
   platform: string,
   tab: WorkspaceTab | "settings",
   columns: boolean,
 ) {
-  return columns && (platform === "ios" || (platform === "android" && tab === "settings"));
+  return (
+    columns &&
+    (platform === "ios" || (platform === "android" && (tab === "settings" || tab === "bots")))
+  );
+}
+
+function shownChat(routes: readonly RouteLike[]) {
+  const chat = routes.findLast((route) => route.name === "Thread");
+  return chat
+    ? `${chat.key}:${stringParam(chat.params, "environmentId")}:${stringParam(chat.params, "threadId")}`
+    : undefined;
+}
+
+/**
+ * The tab a navigation change selects. A chat coming into view, from a roster row, a link or a
+ * notification, belongs to Bots, so the roster sits beside it whichever tab was open.
+ */
+export function workspaceTabOpenedBy(
+  previous: readonly RouteLike[],
+  next: readonly RouteLike[],
+): WorkspaceTab | undefined {
+  const chat = shownChat(next);
+  return chat !== undefined && chat !== shownChat(previous) ? workspaceTabOf("Thread") : undefined;
+}
+
+/** The chat a session remembers where pages are not saved: Android keeps only the open chat. */
+export function sessionChatSelections(selections: WorkspaceSelections): WorkspaceSelections {
+  const { threads, threadsDraft } = selections;
+  return { ...(threads ? { threads } : {}), ...(threadsDraft ? { threadsDraft } : {}) };
 }
 
 // Pages a Settings row opens, minus Project overview: it shows the project chosen in the
@@ -282,12 +311,40 @@ export function workspaceTabNavigationState<
     return { ...settings, index: routes.length - 1, routes };
   }
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
-  const detail =
-    options.columns && (tab === "threads" || tab === "pullRequests")
-      ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
-      : undefined;
+  // A bot's chat is its thread, so Bots reopens the last chat, never a draft.
+  const { threadsDraft: _draft, ...chatSelections } = selections;
+  const detail = !options.columns
+    ? undefined
+    : tab === "bots"
+      ? detailRoute(state, "threads", chatSelections, options.check)
+      : tab === "threads" || tab === "pullRequests"
+        ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
+        : undefined;
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];
   return { ...state, index: routes.length - 1, routes };
+}
+
+/**
+ * The root stack an Android list tab press opens: the list alone, or with columns Bots beside its
+ * last chat. Undefined when that is already on screen, since a reset that changes nothing still
+ * re-renders every screen that reads focus.
+ */
+export function androidListTabNavigationState<
+  State extends { readonly routes: readonly RouteLike[] },
+>(
+  state: State,
+  tab: WorkspaceTab,
+  selections: WorkspaceSelections,
+  options: { readonly columns: boolean; readonly check: WorkspaceSelectionCheck },
+) {
+  const next = workspaceTabNavigationState(state, tab, selections, {
+    columns: workspaceTabColumns("android", tab, options.columns),
+    check: options.check,
+  });
+  const unchanged =
+    next.routes.length === state.routes.length &&
+    next.routes.every((route, index) => route.key === state.routes[index]?.key);
+  return unchanged ? undefined : next;
 }
 
 /** The page opening `tab` would show beside its list, which the hidden tab renders ahead. */

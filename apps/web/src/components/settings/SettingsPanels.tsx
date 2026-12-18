@@ -1,11 +1,13 @@
+import { brandOptional, brandText } from "~/bots/branding/brandText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { SettingsGroup } from "./SettingsGroup";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
   type DesktopUpdateChannel,
@@ -131,6 +133,7 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
+import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -141,6 +144,7 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+import { BotsFolderSetting } from "../../bots/newBot/BotsFolderSetting";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -199,7 +203,7 @@ function AboutVersionSection() {
   // The desktop updates this machine, whose policy the primary environment reports.
   const primaryPolicy = usePrimaryManagedPolicy();
   const updatesDenial = hasDesktopBridge
-    ? managedUpdatesDenial(primaryPolicy, messages)
+    ? brandOptional(managedUpdatesDenial(primaryPolicy, messages))
     : undefined;
   const nightlyDeniedBy =
     hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
@@ -378,9 +382,9 @@ function AboutVersionSection() {
           description={
             nightlyDeniedBy !== undefined ? (
               selectedUpdateChannel === "nightly" ? (
-                gt`${{ policy: managedUpdatesMessage(nightlyDeniedBy, messages) }} Nightly builds are not available; switch to Stable to keep getting updates.`
+                gt`${{ policy: brandText(managedUpdatesMessage(nightlyDeniedBy, messages)) }} Nightly builds are not available; switch to Stable to keep getting updates.`
               ) : (
-                gt`${{ policy: managedUpdatesMessage(nightlyDeniedBy, messages) }} Nightly builds are not available.`
+                gt`${{ policy: brandText(managedUpdatesMessage(nightlyDeniedBy, messages)) }} Nightly builds are not available.`
               )
             ) : unswitchedMachines > 0 ? (
               <>
@@ -857,6 +861,184 @@ function AutoSettleDaysInput({
   );
 }
 
+function BotNotificationRows() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsSection id="notifications" title={gt`Notifications`}>
+      <NotificationSettings />
+      <SettingsRow
+        {...setting("in-app-notifications")}
+        description={
+          <T>Show an alert when a bot finishes or needs your attention while the app is open.</T>
+        }
+        control={
+          <Switch
+            checked={settings.inAppNotificationsEnabled}
+            onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
+            aria-label={gt`In-app notifications`}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+function BotTimeFormatRow() {
+  const gt = useGT();
+  const m = useMessages();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...setting("time-format")}
+      description={<T>System default follows your browser or OS clock preference.</T>}
+      resetAction={
+        settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset time format to default`}
+            onClick={() =>
+              updateSettings({
+                timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={settings.timestampFormat}
+          onValueChange={(value) => {
+            if (value === "locale" || value === "12-hour" || value === "24-hour") {
+              updateSettings({ timestampFormat: value });
+            }
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Timestamp format`}>
+            <SelectValue>{m(TIMESTAMP_FORMAT_LABELS[settings.timestampFormat])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem hideIndicator value="locale">
+              {m(TIMESTAMP_FORMAT_LABELS.locale)}
+            </SelectItem>
+            <SelectItem hideIndicator value="12-hour">
+              {m(TIMESTAMP_FORMAT_LABELS["12-hour"])}
+            </SelectItem>
+            <SelectItem hideIndicator value="24-hour">
+              {m(TIMESTAMP_FORMAT_LABELS["24-hour"])}
+            </SelectItem>
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+export function BotGeneralSettingsPanel() {
+  const gt = useGT();
+  const { scope } = useSettingsScope();
+  const { snapshots, isLoading, error } = useArchivedThreadSnapshots(scope.environmentIds);
+  const count = snapshots.reduce((total, { snapshot }) => total + snapshot.threads.length, 0);
+  // General stays mounted while an old settings URL redirects. Only consume its canonical hash.
+  const pendingHash = useLocation({
+    select: (location) => (location.pathname === "/settings" ? "" : location.hash),
+  });
+  return (
+    <SettingsPageContainer searchTargetFallbacks={{ [pendingHash]: "" }}>
+      <SettingsSection id="new-bots" title={gt`New bots`}>
+        <BotsFolderSetting />
+      </SettingsSection>
+      <BotNotificationRows />
+      <SettingsSection id="bot-chat" title={gt`Chat`} aria-label={gt`Chat`}>
+        <BotTimeFormatRow />
+        <LanguageSetting />
+      </SettingsSection>
+      <SettingsGroup>
+        <SettingsRow
+          id="manage-archived-chats"
+          title={gt`Archived chats`}
+          description={
+            error
+              ? gt`Could not load archived chats`
+              : isLoading
+                ? gt`Loading archived chats`
+                : count === 0
+                  ? gt`None yet`
+                  : gt`${plural(
+                      { count },
+                      {
+                        one: part`${{ count }} archived chat`,
+                        other: part`${{ count }} archived chats`,
+                      },
+                    )}`
+          }
+          control={
+            <Button size="sm" variant="outline" render={<Link to="/settings/archived" />}>
+              <T>Manage</T>
+            </Button>
+          }
+        />
+      </SettingsGroup>
+    </SettingsPageContainer>
+  );
+}
+function LanguageSetting() {
+  const gt = useGT();
+  const m = useMessages();
+  const settings = useScopedSettings();
+  const setting = useSearchableSetting();
+  const updateSettings = useUpdateScopedSettings();
+  const languageValue = SUPPORTED_LOCALES.includes(settings.language)
+    ? settings.language
+    : SYSTEM_LANGUAGE;
+  return (
+    <SettingsRow
+      {...setting("language")}
+      description={<T>System default follows your browser or OS language.</T>}
+      resetAction={
+        settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset language to default`}
+            onClick={() =>
+              updateSettings({
+                language: DEFAULT_UNIFIED_SETTINGS.language,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={languageValue}
+          onValueChange={(value) => {
+            if (value) {
+              updateSettings({ language: value });
+            }
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Language`}>
+            <SelectValue>
+              {languageValue === SYSTEM_LANGUAGE
+                ? m(TIMESTAMP_FORMAT_LABELS.locale)
+                : nativeLanguageName(languageValue)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem hideIndicator value={SYSTEM_LANGUAGE}>
+              {m(TIMESTAMP_FORMAT_LABELS.locale)}
+            </SelectItem>
+            {SUPPORTED_LOCALES.map((locale) => (
+              <SelectItem hideIndicator key={locale} value={locale}>
+                {nativeLanguageName(locale)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
 export function GeneralSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
@@ -866,33 +1048,13 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
-  const languageValue = SUPPORTED_LOCALES.includes(settings.language)
-    ? settings.language
-    : SYSTEM_LANGUAGE;
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="notifications" title={gt`Notifications`}>
-        <NotificationSettings />
-        <SettingsRow
-          {...setting("in-app-notifications")}
-          description={
-            <T>
-              Show a toast when another thread finishes, fails, or needs input or approval while
-              this app has focus.
-            </T>
-          }
-          control={
-            <Switch
-              checked={settings.inAppNotificationsEnabled}
-              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
-              aria-label={gt`In-app notifications`}
-            />
-          }
-        />
-      </SettingsSection>
+      <BotNotificationRows />
 
-      <SettingsSection id="sidebar" title={gt`Sidebar`}>
+      <SettingsSection id="sidebar" title={gt`Bots`}>
+        <BotsFolderSetting />
         <SettingsRow
           {...setting("project-grouping")}
           description={<T>Combine matching repositories across environments.</T>}
@@ -1150,91 +1312,8 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>
-        <SettingsRow
-          {...setting("language")}
-          description={<T>System default follows your browser or OS language.</T>}
-          resetAction={
-            settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset language to default`}
-                onClick={() =>
-                  updateSettings({
-                    language: DEFAULT_UNIFIED_SETTINGS.language,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={languageValue}
-              onValueChange={(value) => {
-                if (value) {
-                  updateSettings({ language: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Language`}>
-                <SelectValue>
-                  {languageValue === SYSTEM_LANGUAGE
-                    ? m(TIMESTAMP_FORMAT_LABELS.locale)
-                    : nativeLanguageName(languageValue)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem hideIndicator value={SYSTEM_LANGUAGE}>
-                  {m(TIMESTAMP_FORMAT_LABELS.locale)}
-                </SelectItem>
-                {SUPPORTED_LOCALES.map((locale) => (
-                  <SelectItem hideIndicator key={locale} value={locale}>
-                    {nativeLanguageName(locale)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <SettingsRow
-          {...setting("time-format")}
-          description={<T>System default follows your browser or OS clock preference.</T>}
-          resetAction={
-            settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset time format to default`}
-                onClick={() =>
-                  updateSettings({
-                    timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={settings.timestampFormat}
-              onValueChange={(value) => {
-                if (value === "locale" || value === "12-hour" || value === "24-hour") {
-                  updateSettings({ timestampFormat: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Timestamp format`}>
-                <SelectValue>{m(TIMESTAMP_FORMAT_LABELS[settings.timestampFormat])}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem hideIndicator value="locale">
-                  {m(TIMESTAMP_FORMAT_LABELS.locale)}
-                </SelectItem>
-                <SelectItem hideIndicator value="12-hour">
-                  {m(TIMESTAMP_FORMAT_LABELS["12-hour"])}
-                </SelectItem>
-                <SelectItem hideIndicator value="24-hour">
-                  {m(TIMESTAMP_FORMAT_LABELS["24-hour"])}
-                </SelectItem>
-              </SelectPopup>
-            </Select>
-          }
-        />
+        <LanguageSetting />
+        <BotTimeFormatRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -2347,7 +2426,9 @@ export function MaintenanceSettingsPanel() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, foldScope } = useSettingsScope();
+  const { environments } = useEnvironments();
+  const singleMachine = foldScope && environments.length === 1;
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -2388,7 +2469,11 @@ export function MaintenanceSettingsPanel() {
           {...setting("continue-threads-after-server-update")}
           serverScoped
           settingKeys={["continueThreadsAfterServerUpdate"]}
-          description={gt`Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.`}
+          description={
+            singleMachine
+              ? gt`Automatically resume interrupted threads after an update, crash, or machine restart on this machine.`
+              : gt`Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.`
+          }
           status={
             !hasServerTargets
               ? gt`All selected connected environments must support restart continuation.`
@@ -2456,7 +2541,7 @@ export function MaintenanceSettingsPanel() {
         />
       </SettingsSection>
 
-      <StorageCleanupSections />
+      <StorageCleanupSections singleMachine={singleMachine} />
 
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
         <SettingsRow
@@ -2528,7 +2613,7 @@ export function AboutSettingsPanel() {
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}
-            description={gt`See your agents, import projects, and set up your phone.`}
+            description={gt`Meet your bots and set up your phone.`}
             control={
               <Button size="sm" variant="outline" render={<Link to="/welcome" />}>
                 <T context="verb, opens a page">Open</T>
@@ -2538,12 +2623,20 @@ export function AboutSettingsPanel() {
         )}
       </SettingsSection>
 
+      <div data-botdeck-fork-notice>
+        <SettingsSection id="fork-notice" title={gt`About BotDeck`}>
+          <SettingsRow
+            title={gt`Unofficial fork`}
+            description={gt`BotDeck is an unofficial fork of T3 Code. It is not made or endorsed by T3 Tools.`}
+          />
+        </SettingsSection>
+      </div>
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data, including the pseudonymous product usage data BotDeck collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2558,7 +2651,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by BotDeck.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

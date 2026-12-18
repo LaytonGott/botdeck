@@ -18,6 +18,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
+import { BotRoutinesScreen } from "./bots/BotRoutinesScreen";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
@@ -225,6 +226,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
   ConnectionsNew: msg("Add Environment"),
+  BotRoutines: msg({ context: "sheet title, a bot's scheduled routines" })`Routines`,
 };
 
 // Thread settings keep the Duo's vertical bar so cancel, search, filter and confirm sit in the
@@ -808,6 +810,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
+    }),
+    BotRoutines: createNativeStackScreen({
+      screen: BotRoutinesScreen,
+      linking: "bots/:environmentId/:projectId/routines",
+      options: sheetRoute({ detent: "full" }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

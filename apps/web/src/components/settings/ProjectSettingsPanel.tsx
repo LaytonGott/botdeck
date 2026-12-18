@@ -7,6 +7,7 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { countHostedRooms, hostedRoomsWarning } from "~/bots/rooms/hostedRooms";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
@@ -371,8 +372,14 @@ function ProjectDetail({
       },
       resolveMessage,
     );
+    const roomsWarning = hostedRoomsWarning(await countHostedRooms(members));
     const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      api.dialogs.confirm(
+        roomsWarning === null
+          ? confirmationMessage
+          : [confirmationMessage, roomsWarning].join("\n\n"),
+        { variant: "destructive" },
+      ),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     if (checkProjectAccess(members, gt`Failed to remove project`)) return;

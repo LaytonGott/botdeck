@@ -74,7 +74,7 @@ import {
   useThreadShell,
   useVisibleThreadShells,
 } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { botHandleFromChatTitle } from "../../bots/attention/botNotification";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
@@ -181,10 +181,10 @@ const SCOPE_SUMMARY_TEMPLATES: Record<string, (values: { environments: string })
   {
     "Not connected:": ({ environments }: { environments: string }) =>
       msg`Not connected: ${{ environments }}`,
-    "Loading scheduled tasks on": ({ environments }: { environments: string }) =>
-      msg`Loading scheduled tasks on ${{ environments }}`,
-    "Could not load scheduled tasks:": ({ environments }: { environments: string }) =>
-      msg`Could not load scheduled tasks: ${{ environments }}`,
+    "Loading routines on": ({ environments }: { environments: string }) =>
+      msg`Loading routines on ${{ environments }}`,
+    "Could not load routines:": ({ environments }: { environments: string }) =>
+      msg`Could not load routines: ${{ environments }}`,
     "No tasks on": ({ environments }: { environments: string }) =>
       msg`No tasks on ${{ environments }}`,
   };
@@ -400,6 +400,7 @@ function statusVariant(status: ScheduledTask["lastRunStatus"]) {
 }
 
 export function ScheduledTasksSettings(target: {
+  readonly hideTitle?: boolean;
   readonly environmentId?: EnvironmentId | undefined;
   readonly taskId?: ScheduledTaskId | undefined;
 }) {
@@ -469,6 +470,7 @@ export function ScheduledTasksSettings(target: {
     <SettingsPageContainer>
       <SettingsSection
         {...setting("scheduled-tasks")}
+        hideTitle={target.hideTitle ?? false}
         variant="plain"
         headerAction={
           <Button
@@ -481,7 +483,7 @@ export function ScheduledTasksSettings(target: {
             }
           >
             <PlusIcon className="size-3" />
-            <T>New task</T>
+            <T>New routine</T>
           </Button>
         }
       >
@@ -496,10 +498,10 @@ export function ScheduledTasksSettings(target: {
                 <Clock3Icon />
               </EmptyMedia>
               <EmptyTitle>
-                <T>No environments available</T>
+                <T>No computers connected</T>
               </EmptyTitle>
               <EmptyDescription>
-                <T>Connect an environment to manage scheduled tasks.</T>
+                <T>Connect a computer to manage routines.</T>
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -585,8 +587,8 @@ function ScheduledTaskEnvironmentList({
   const placeholder = loading && populated.length === 0;
   const summaries: Record<string, string[]> = {
     "Not connected:": [],
-    "Loading scheduled tasks on": [],
-    "Could not load scheduled tasks:": [],
+    "Loading routines on": [],
+    "Could not load routines:": [],
     "No tasks on": [],
   };
   for (const { environment, connected, tasks, error } of states) {
@@ -596,9 +598,9 @@ function ScheduledTaskEnvironmentList({
         `${label} (${connectionStatusTitle(environment.connection, messages)})`,
       );
     } else if (error !== null) {
-      summaries["Could not load scheduled tasks:"]!.push(`${label}: ${error}`);
+      summaries["Could not load routines:"]!.push(`${label}: ${error}`);
     } else if (!tasks) {
-      if (!placeholder) summaries["Loading scheduled tasks on"]!.push(label);
+      if (!placeholder) summaries["Loading routines on"]!.push(label);
     } else if (tasks.length === 0 && populated.length > 0) {
       summaries["No tasks on"]!.push(label);
     }
@@ -639,17 +641,14 @@ function ScheduledTaskEnvironmentList({
       })}
       {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
         <SettingsRow
-          title={gt`Task unavailable`}
-          description={gt`This task was deleted or belongs to a different project. Check your project filter.`}
+          title={gt`Routine unavailable`}
+          description={gt`This routine was removed or is outside your selection.`}
           role="status"
         />
       ) : null}
       {placeholder ? <ScheduledTaskRowsSkeleton /> : null}
       {populated.length === 0 && loaded.length > 0 && !loading ? (
-        <SettingsRow
-          title={gt`No scheduled tasks`}
-          description={gt`No tasks match this environment and project selection.`}
-        />
+        <SettingsRow title={gt`No routines`} description={gt`No routines match this selection.`} />
       ) : null}
       {Object.entries(summaries).map(([label, entries]) => {
         if (entries.length === 0) return null;
@@ -732,26 +731,26 @@ function ScheduledTaskEnvironmentSection({
     >
       {!connected ? (
         <SettingsRow
-          title={gt`Environment disconnected`}
-          description={gt`Reconnect ${{ label: environment.label }} to view its scheduled tasks.`}
+          title={gt`Device disconnected`}
+          description={gt`Reconnect ${{ label: environment.label }} to view its routines.`}
         />
       ) : tasksQuery.error ? (
-        <SettingsRow title={gt`Could not load scheduled tasks`} description={tasksQuery.error} />
+        <SettingsRow title={gt`Could not load routines`} description={tasksQuery.error} />
       ) : !tasks ? (
         <ScheduledTaskRowsSkeleton />
       ) : (
         <>
           {taskId && !linkedTask ? (
             <SettingsRow
-              title={gt`Task unavailable`}
-              description={gt`This task was deleted or belongs to a different project. Check your project filter.`}
+              title={gt`Routine unavailable`}
+              description={gt`This routine was removed or is outside your selection.`}
               role="status"
             />
           ) : null}
           {tasks.length === 0 ? (
             <SettingsRow
-              title={gt`No scheduled tasks`}
-              description={gt`No tasks match this environment and project selection.`}
+              title={gt`No routines`}
+              description={gt`No routines match this selection.`}
             />
           ) : (
             tasks.map((task) => (
@@ -775,11 +774,7 @@ const SKELETON_ROWS = [0, 1] as const;
 function ScheduledTaskRowsSkeleton() {
   const gt = useGT();
   return (
-    <div
-      role="status"
-      aria-label={gt`Loading scheduled tasks…`}
-      className="divide-y divide-border/50"
-    >
+    <div role="status" aria-label={gt`Loading routines…`} className="divide-y divide-border/50">
       {SKELETON_ROWS.map((row) => (
         <div
           key={row}
@@ -964,15 +959,19 @@ function ScheduledTaskThreadLink({
   readonly threadId: ThreadId;
 }) {
   const gt = useGT();
-  const ref = scopeThreadRef(environmentId, threadId);
-  const title = useQuietThreadShell(ref)?.title.trim();
+  const shell = useQuietThreadShell(scopeThreadRef(environmentId, threadId));
+  const title = shell?.title.trim();
+  // BotDeck is Bots only: a bot's chat links to its bot, other threads have no page to open.
+  if (!shell || botHandleFromChatTitle(shell.title) === null) {
+    return <span className="max-w-64 truncate">{title || gt`Thread`}</span>;
+  }
   return (
     <Link
-      to="/$environmentId/$threadId"
-      params={buildThreadRouteParams(ref)}
+      to="/bots/$environmentId/$projectId"
+      params={{ environmentId, projectId: shell.projectId }}
       className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
     >
-      {title || gt`Open thread`}
+      {title || gt`Open chat`}
     </Link>
   );
 }
@@ -1671,7 +1670,7 @@ function ScheduledTaskEditorForm({
     if (schedule.type === "once" && !offersOnce) {
       reportFailure(
         gt`Once is not available here`,
-        gt`This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.`,
+        gt`This environment runs an older BotDeck. Update it to schedule a one-time task, or pick another schedule.`,
       );
       return;
     }
@@ -1726,7 +1725,7 @@ function ScheduledTaskEditorForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{draft.editingId ? gt`Edit task` : gt`New task`}</DialogTitle>
+        <DialogTitle>{draft.editingId ? gt`Edit routine` : gt`New routine`}</DialogTitle>
         <DialogDescription>
           <T>
             Run a prompt automatically on an interval, at a fixed time, once at a set date, or when

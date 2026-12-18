@@ -1,3 +1,4 @@
+import { brandOptional, brandText } from "~/bots/branding/brandText";
 import {
   managedNightlyDeniedMessage,
   managedUpdatesDenial,
@@ -76,7 +77,7 @@ export interface SkippedMachine {
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
-const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
+const UPDATE_ON_THAT_MACHINE = msg("update BotDeck on that machine");
 
 /** The registry can know a release this app's own check has not found yet. Only a newer release on
  * the app's track raises the version servers move to. */
@@ -310,14 +311,14 @@ function managedMachineUpdateDenial(
   resolve: MessageResolver,
 ): string | undefined {
   const policy = config.managedPolicy;
-  return (
+  return brandOptional(
     managedUpdatesDenial(policy, resolve) ??
-    (policy !== undefined &&
-    policy.limits?.updates?.allowNightly === false &&
-    targetVersion !== undefined &&
-    cliReleaseChannelOf(targetVersion) !== "stable"
-      ? managedNightlyDeniedMessage(policy.organization, resolve)
-      : undefined)
+      (policy !== undefined &&
+      policy.limits?.updates?.allowNightly === false &&
+      targetVersion !== undefined &&
+      cliReleaseChannelOf(targetVersion) !== "stable"
+        ? managedNightlyDeniedMessage(policy.organization, resolve)
+        : undefined),
   );
 }
 
@@ -712,7 +713,7 @@ export function collectUpdateEverythingResult(input: {
     failures: [
       ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
       ...input.servers.flatMap(({ label, outcome }) =>
-        outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
+        outcome.status === "failed" ? [brandText(`${label}: ${outcome.message}`)] : [],
       ),
       ...input.providers.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : [])),
     ],

@@ -32,6 +32,7 @@ it("blocks installation behind another t3 without blocking removal of our instal
     </RegistryContext.Provider>,
   );
 
+  await screen.getByRole("button", { name: "Developer" }).click();
   await expect.element(screen.getByRole("button", { name: "Install" })).toBeDisabled();
 
   getState.mockResolvedValue(state);

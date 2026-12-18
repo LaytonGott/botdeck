@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import {
   errorDisplayMessage,
   findErrorTraceId,
@@ -338,9 +339,10 @@ export function CloudEnvironmentConnectRows({
     const compatibilityError = discoveredCompatibilityError(status);
     const unsupported =
       compatibilityError !== null || savedEnvironment?.connection.phase === "unsupported";
-    const unsupportedDetail =
+    const unsupportedDetail = brandOptional(
       thrownErrorMessage(compatibilityError, m) ??
-      (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null);
+        (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null),
+    );
     const savedConnection = unsupported
       ? presentSavedCloudEnvironmentConnection(
           {
@@ -357,7 +359,7 @@ export function CloudEnvironmentConnectRows({
     const descriptor = relayStatus?.descriptor;
     const offlineReason =
       availability === "offline" && relayStatus !== null
-        ? relayOfflineReasonMessage(relayStatus, m)
+        ? brandOptional(relayOfflineReasonMessage(relayStatus, m))
         : null;
     const machineKind = resolveEnvironmentMachineKind(
       savedEnvironment?.serverConfig ??

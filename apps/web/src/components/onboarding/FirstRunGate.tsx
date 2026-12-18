@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { BOTS_PATH } from "../../bots/entry/botsCommand";
 import {
   ensureClientSettingsHydrated,
   useClientSettings,
@@ -27,7 +28,7 @@ import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../ui/button";
 
-/** Pending blocks all rendering, including EventRouter welcome navigation. */
+/** Pending blocks all rendering until the gate decides between setup and the app. */
 
 const FIRST_RUN_DECISION_TIMEOUT_MS = 4_000;
 
@@ -64,6 +65,14 @@ const soleThreadAtom = Atom.make((get) => {
   const threads = get(environmentThreadShells.threadShellsAtom);
   return threads.length === 1 ? threads[0]! : null;
 }).pipe(Atom.withLabel("web-onboarding-sole-thread"));
+
+/**
+ * Setup opens by itself only from home, which redirects to Bots. A direct link, such as
+ * Settings or one bot, opens as asked so setup can never lock a user out of the app.
+ */
+export function firstRunWizardOwnsRoute(pathname: string): boolean {
+  return pathname === "/" || pathname === BOTS_PATH;
+}
 
 export function FirstRunGate({
   enabled,
@@ -159,9 +168,7 @@ export function FirstRunGate({
     return () => window.clearTimeout(timer);
   }, [decision, enabled, hydrated]);
 
-  // Setup opens by itself only from the home route. A direct link, such as
-  // Settings, opens as asked so setup can never lock a user out of the app.
-  const wizardOwnsRoute = pathname === "/";
+  const wizardOwnsRoute = firstRunWizardOwnsRoute(pathname);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
   useEffect(() => {
     if (decision === "wizard" && wizardOwnsRoute) {
@@ -199,7 +206,7 @@ function FirstRunRecovery({
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
             ? gt`Your saved settings could not be loaded.`
-            : gt`T3 Code could not confirm this workspace.`}
+            : gt`BotDeck could not confirm this workspace.`}
         </p>
         <Button
           className="mt-5"

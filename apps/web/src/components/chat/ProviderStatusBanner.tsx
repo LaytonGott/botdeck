@@ -1,3 +1,4 @@
+import { brandText } from "~/bots/branding/brandText";
 import {
   type EnvironmentId,
   type ProviderInstanceId,
@@ -180,7 +181,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         ? gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is known to be broken`
         : gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is unsupported`
       : gt`${{ provider: providerName }} provider status`;
-  const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
+  const message = brandText(incompatible?.message ?? getProviderStatusMessage(status, messages));
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
 

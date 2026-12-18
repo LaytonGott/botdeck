@@ -10,6 +10,7 @@ import { sourceControlIcon } from "../../sourceControlPresentation";
 // Inline-level and selectable: triple-click selection stops at block-level and select-none boxes.
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
 
+const loadedFaviconHosts = new Set<string>();
 const failedFaviconHosts = new Set<string>();
 
 function sourceControlHostIcon(host: string): ReactNode {
@@ -20,7 +21,9 @@ function sourceControlHostIcon(host: string): ReactNode {
 }
 
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
+  const [loadedHost, setLoadedHost] = useState<string | null>(null);
   const [failedHost, setFailedHost] = useState<string | null>(null);
+  const loaded = loadedHost === host || loadedFaviconHosts.has(host);
   const brandIcon = sourceControlHostIcon(host);
   const faviconUrl = brandIcon ? null : faviconUrlForOrigin(`https://${host}`);
   return (
@@ -30,17 +33,29 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
       ) : faviconUrl === null || failedHost === host || failedFaviconHosts.has(host) ? (
         <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : (
-        <img
-          src={faviconUrl}
-          alt=""
-          loading="lazy"
-          draggable={false}
-          className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
-          onError={() => {
-            failedFaviconHosts.add(host);
-            setFailedHost(host);
-          }}
-        />
+        <>
+          {!loaded && <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />}
+          <img
+            key={host}
+            onLoad={() => {
+              loadedFaviconHosts.add(host);
+              setLoadedHost(host);
+            }}
+            src={faviconUrl}
+            alt=""
+            loading="lazy"
+            draggable={false}
+            className={cn(
+              MARKDOWN_LINK_FAVICON_CLASS_NAME,
+              "rounded-sm",
+              !loaded && "absolute size-px opacity-0",
+            )}
+            onError={() => {
+              failedFaviconHosts.add(host);
+              setFailedHost(host);
+            }}
+          />
+        </>
       )}
     </span>
   );

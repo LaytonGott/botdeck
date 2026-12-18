@@ -4,17 +4,16 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
 import {
-  assistantCitationFromLocation,
-  assistantCitationNavigation,
-} from "../../lib/assistantCitationNavigation";
-import {
+  isSidebarUtilityPage,
   startMainAppLocationTracking,
   useCloseAppModal,
   useNavigateToMainApp,
 } from "./mainAppLocation";
 
 const THREAD_PATH = "/environment-one/thread-one";
+const BOT_PATH = "/bots/environment-one/project-one";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -51,79 +50,115 @@ async function settled(router: AnyRouter, navigation: Promise<void>) {
   );
 }
 
+describe("isSidebarUtilityPage", () => {
+  it("treats the Bots screen and its bot routes as utility pages", () => {
+    expect(["/bots", "/bots/e/p", "/botsy"].map(isSidebarUtilityPage)).toEqual([true, true, false]);
+  });
+});
+
+// The return locations are module state: these run before any test records one.
+describe("back to the main app with no Bots page recorded", () => {
+  it("closes a modal opened on a shell-less page to /bots", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/pair" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/bots"));
+  });
+
+  it("goes to /bots, never to the Code thread it was opened from", async () => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/pull-requests" }));
+    await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/bots"));
+  });
+});
+
 describe("main app return location", () => {
   it("closes Usage without leaving the current document when the app started with history", async () => {
     await using screen = await render(<ReturnControls />, { router: "/" });
     const router = screen.router!;
-    await settled(router, router.navigate({ href: THREAD_PATH }));
+    await settled(router, router.navigate({ href: BOT_PATH }));
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
     using go = vi.spyOn(router.history, "go");
 
     await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-    // Only the thread's own entry, never the entry before this document.
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(BOT_PATH));
+    // Only the bot's own entry, never the entry before this document.
     expect(go.mock.calls).toEqual([[-1]]);
   });
 
   it("closes Settings on the document's first entry without adding a back stop", async () => {
     await using screen = await render(<ReturnControls />, { router: "/" });
     const router = screen.router!;
-    await settled(router, router.navigate({ href: THREAD_PATH }));
+    await settled(router, router.navigate({ href: BOT_PATH }));
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
     await settled(router, router.navigate({ href: "/settings/general" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(BOT_PATH));
 
     router.history.forward();
-    await vi.waitFor(() => expect(router.history.location.pathname).toBe(THREAD_PATH));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await vi.waitFor(() => expect(router.history.location.pathname).toBe(BOT_PATH));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(BOT_PATH));
     router.history.back();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 
-  it("returns to the thread without re-opening the quote source it was opened at", async () => {
-    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+  it("closes Settings and Usage opened on a Code thread to the last Bots page", async () => {
+    await using screen = await render(<ReturnControls />, { router: BOT_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    using go = vi.spyOn(router.history, "go");
 
-    const returnLocation = async (from: string, control: string) => {
+    for (const modal of ["/usage", "/settings/general"]) {
       await settled(router, router.navigate(assistantCitationNavigation(citation, null)));
-      expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
-      await settled(router, router.navigate({ href: from }));
-      await userEvent.click(screen.getByRole("button", { name: control }));
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-      return router.state.location.href;
-    };
-
-    const closingUsage = await returnLocation("/usage", "Close modal");
-    const sidebarBack = await returnLocation("/pull-requests", "Back to app");
-
-    expect({ closingUsage, sidebarBack }).toEqual({
-      closingUsage: THREAD_PATH,
-      sidebarBack: THREAD_PATH,
-    });
+      expect(router.state.location.pathname).toBe(THREAD_PATH);
+      await settled(router, router.navigate({ href: modal }));
+      await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe(BOT_PATH));
+    }
+    // History never steps back onto the Code thread.
+    expect(go).not.toHaveBeenCalled();
   });
 
   it("leaves no stop on Settings for history back after it closes", async () => {
-    const otherThreadPath = "/environment-one/thread-two";
-    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const otherBotPath = "/bots/environment-one/project-two";
+    await using screen = await render(<ReturnControls />, { router: BOT_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
-    await settled(router, router.navigate({ href: otherThreadPath }));
+    await settled(router, router.navigate({ href: otherBotPath }));
     await settled(router, router.navigate({ href: "/settings/general" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherBotPath));
 
     router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherBotPath));
     router.history.back();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(BOT_PATH));
     router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherBotPath));
     router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherBotPath));
+  });
+});
+
+describe("back to the main app after a Bots page", () => {
+  it("returns to the last Bots page, skipping Code threads opened since", async () => {
+    await using screen = await render(<ReturnControls />, { router: BOT_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    await settled(router, router.navigate({ href: "/pull-requests" }));
+    await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(BOT_PATH));
   });
 });

@@ -7,7 +7,27 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import * as NodePath from "node:path";
+import * as Electron from "electron";
+import { downloadMacUpdate, macInstallMode } from "../updates/macSelfUpdate.ts";
+import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
+
+let restartMac: (() => Promise<void>) | undefined;
+
+async function downloadUpdate() {
+  if (autoUpdater instanceof MacUpdater) {
+    const bundle = NodePath.resolve(process.execPath, "../../..");
+    if (!bundle.endsWith(".app")) throw new Error("Cannot locate the running app bundle");
+    const mode = await macInstallMode(bundle, (url) => Electron.shell.openExternal(url));
+    if (mode === "manual") return "manual" as const;
+    if (mode === "swap") {
+      restartMac = await downloadMacUpdate(autoUpdater, bundle);
+      return;
+    }
+    restartMac = undefined;
+  }
+  await autoUpdater.downloadUpdate();
+}
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -193,7 +213,7 @@ export class ElectronUpdater extends Context.Service<
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
     readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
-    readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
+    readonly downloadUpdate: Effect.Effect<void | "manual", ElectronUpdaterDownloadUpdateError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
@@ -268,9 +288,9 @@ export const make = ElectronUpdater.of({
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.downloadUpdate(),
+      try: downloadUpdate,
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    });
   }),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
@@ -278,6 +298,18 @@ export const make = ElectronUpdater.of({
   }) {
     return Effect.suspend(() => {
       const channel = autoUpdater.channel;
+      const restart = restartMac;
+      if (restart) {
+        return Effect.tryPromise({
+          try: async () => {
+            await restart();
+            Electron.autoUpdater.emit("before-quit-for-update");
+            Electron.app.quit();
+          },
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({ channel, isSilent, isForceRunAfter, cause }),
+        });
+      }
       if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
       if (autoUpdater instanceof DebUpdater) {
         const updater = autoUpdater as unknown as DebUpdaterInternals;

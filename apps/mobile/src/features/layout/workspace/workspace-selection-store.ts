@@ -1,5 +1,6 @@
 import type { NavigationState } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
@@ -26,12 +27,42 @@ import {
 } from "../../../state/threads";
 import {
   rememberedSettingsPage,
+  sessionChatSelections,
   workspaceSelectionsIn,
+  workspaceTabOpenedBy,
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
+import {
+  initialWorkspaceTabsState,
+  workspaceTabComposes,
+  type WorkspaceTab,
+} from "./workspace-tabs-state";
+import { settingsOpenIn } from "../../settings/settings-navigation";
 
-// Only iOS columns reopen a remembered page; Android always opens a tab on its list.
+// iOS columns reopen and save every tab's page; Android remembers only the open chat, for the session.
 const REMEMBERS = Platform.OS === "ios";
+
+/**
+ * Set when navigation brings a page into view that belongs to another tab, such as a chat opened
+ * by a link or a notification, so the tab controller selects that tab.
+ */
+export const workspaceTabOpenedAtom = Atom.make<{ readonly tab: WorkspaceTab } | null>(null).pipe(
+  Atom.keepAlive,
+);
+
+/** The selected list tab, published by the tab controller. Settings opens over it. */
+export const selectedWorkspaceTabAtom = Atom.make<WorkspaceTab>(
+  initialWorkspaceTabsState().selectedTab,
+).pipe(Atom.keepAlive);
+
+const workspaceSettingsOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
+
+/** Whether the visible destination offers compose, for keyboard commands and the palette. */
+export const workspaceComposesAtom = Atom.make((get) =>
+  workspaceTabComposes(get(selectedWorkspaceTabAtom), get(workspaceSettingsOpenAtom)),
+).pipe(Atom.keepAlive);
+
+let shownWorkspace: readonly NavigationState["routes"][number][] = [];
 
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
 // the foreground rather than on every chat switch.
@@ -92,11 +123,19 @@ export function currentWorkspaceSelections() {
 
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
- * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
+ * showing, and selects the tab of a chat that came into view without its roster. The initial
+ * state, such as a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
-  if (!REMEMBERS || !state) return;
-  selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
+  if (!state) return;
+  const routes = state.routes.slice(0, state.index + 1);
+  const { workspace } = workspaceRoutesOf(routes);
+  const opened = workspaceTabOpenedBy(shownWorkspace, workspace);
+  shownWorkspace = workspace;
+  if (opened) appAtomRegistry.set(workspaceTabOpenedAtom, { tab: opened });
+  appAtomRegistry.set(workspaceSettingsOpenAtom, settingsOpenIn(workspace));
+  const next = workspaceSelectionsIn(routes, selections);
+  selections = REMEMBERS ? next : sessionChatSelections(next);
 }
 
 function environmentRemoved(environmentId: string) {

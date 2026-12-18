@@ -1,3 +1,4 @@
+import { brandText } from "~/bots/branding/brandText";
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -345,8 +346,8 @@ export function providerErrorPresentation(
       label:
         item.failure.class === "usage_limit"
           ? resolve(msg("Usage limit reached"))
-          : item.title?.trim() || resolve(msg("Provider error")),
-      detail: item.failure.message,
+          : brandText(item.title?.trim() || resolve(msg("Provider error"))),
+      detail: brandText(item.failure.message),
     };
   }
   const progress =
@@ -398,7 +399,7 @@ export function providerErrorPresentation(
       : "";
   return {
     label,
-    detail: `${item.failure.message}${retryDelay}`,
+    detail: brandText(`${item.failure.message}${retryDelay}`),
   };
 }
 
@@ -497,7 +498,7 @@ function projectedWorkEntry(
     case "system_notice":
       return {
         ...common,
-        label: item.message,
+        label: brandText(item.message),
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {

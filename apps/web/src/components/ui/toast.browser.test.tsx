@@ -13,6 +13,21 @@ describe("toastManager", () => {
     await expect.element(page.getByText("Raised before the first render")).toBeVisible();
   });
 
+  it("brands string toast content on add and update and preserves rich content", async () => {
+    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
+    const id = toastManager.add({ title: "T3 Code offline", description: "Restart T3 Code" });
+    await expect.element(page.getByText("BotDeck offline")).toBeVisible();
+    await expect.element(page.getByText("Restart BotDeck")).toBeVisible();
+    toastManager.update(id, { description: "T3 Code restarting" });
+    await expect.element(page.getByText("BotDeck restarting")).toBeVisible();
+    toastManager.update(id, () => ({
+      title: <strong>Host online</strong>,
+      description: "T3 Code connected",
+    }));
+    await expect.element(page.getByText("Host online")).toBeVisible();
+    await expect.element(page.getByText("BotDeck connected")).toBeVisible();
+  });
+
   it("exposes one Notifications landmark when both toast providers mount", async () => {
     await using _screen = await render(
       <ToastProvider>

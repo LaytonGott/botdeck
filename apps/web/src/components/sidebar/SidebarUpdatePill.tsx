@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
@@ -206,7 +207,7 @@ function SidebarUpdateControl() {
   const gt = useGT();
   const messages = useMessages();
   // The desktop updates this machine, whose policy the primary environment reports.
-  const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
+  const updatesDenial = brandOptional(managedUpdatesDenial(usePrimaryManagedPolicy(), messages));
   const [isActionPending, setIsActionPending] = useState(false);
   const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);
   const isCheckingProviders = providerCheck === "button";

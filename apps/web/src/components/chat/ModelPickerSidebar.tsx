@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
@@ -25,7 +26,7 @@ function describeUnavailableInstance(
   if (entry.status === "ready" && entry.isAvailable) {
     return label;
   }
-  const message = entry.snapshot.message?.trim();
+  const message = brandOptional(entry.snapshot.message?.trim());
   if (message) {
     return resolve(
       entry.status === "error"

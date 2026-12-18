@@ -1,3 +1,4 @@
+import { brandOptional, brandText } from "~/bots/branding/brandText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -60,10 +61,12 @@ export function serverUpdateStageLabel(
 
 /** Why the environment's policy refuses server updates, read outside render. */
 function readUpdatesDenial(environmentId: EnvironmentId): string | undefined {
-  return managedUpdatesDenial(
-    appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
-      ?.managedPolicy,
-    m,
+  return brandOptional(
+    managedUpdatesDenial(
+      appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
+        ?.managedPolicy,
+      m,
+    ),
   );
 }
 
@@ -217,7 +220,7 @@ export function ServerUpdatesAction({
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
-            gt`Update the T3 Code desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
+            gt`Update the BotDeck desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
             { initialFocus: "confirm" },
           )) ?? true;
         if (!confirmed) return;
@@ -254,14 +257,13 @@ export function ServerUpdateProgress({
 }) {
   const messages = useMessages();
   if (state.status === "failed") {
+    const failureText = brandText(serverUpdateFailureText(state, messages));
     return (
       <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-destructive" role="alert">
         <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-hidden="true" />
         <SharedTooltipTrigger
-          render={
-            <span className="min-w-0 truncate">{serverUpdateFailureText(state, messages)}</span>
-          }
-          label={serverUpdateFailureText(state, messages)}
+          render={<span className="min-w-0 truncate">{failureText}</span>}
+          label={failureText}
         />
       </div>
     );
@@ -295,7 +297,9 @@ export function ServerUpdateAction({
   const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
-  const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
+  const updatesDenial = brandOptional(
+    managedUpdatesDenial(useManagedPolicy(environmentId), messages),
+  );
   const update = useServerUpdate();
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
@@ -339,7 +343,7 @@ export function ServerUpdateAction({
     if (isDesktopAppUpdate) {
       const confirmed =
         (await requestConfirmDialog(
-          gt`Update the T3 Code desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
+          gt`Update the BotDeck desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
           { initialFocus: "confirm" },
         )) ?? true;
       if (!confirmed) {

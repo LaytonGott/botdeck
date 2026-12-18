@@ -698,6 +698,34 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./bots/manifest": {
+      "types": "./src/bots/manifest.ts",
+      "default": "./src/bots/manifest.ts"
+    },
+    "./bots/roster": {
+      "types": "./src/bots/roster.ts",
+      "default": "./src/bots/roster.ts"
+    },
+    "./bots/needs-you": {
+      "types": "./src/bots/needsYou.ts",
+      "default": "./src/bots/needsYou.ts"
+    },
+    "./bots/active-now": {
+      "types": "./src/bots/activeNow.ts",
+      "default": "./src/bots/activeNow.ts"
+    },
+    "./bots/avatar": {
+      "types": "./src/bots/avatar.ts",
+      "default": "./src/bots/avatar.ts"
+    },
+    "./bots/chat-preview": {
+      "types": "./src/bots/chatPreview.ts",
+      "default": "./src/bots/chatPreview.ts"
+    },
+    "./bots/routines": {
+      "types": "./src/bots/routines.ts",
+      "default": "./src/bots/routines.ts"
     }
   },
   "scripts": {

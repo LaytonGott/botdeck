@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ProjectStore from "../ProjectStore.ts";
 import { vi } from "vite-plus/test";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
@@ -75,6 +78,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const memoryStress = process.env.BOT_MEMORY_STRESS === "1";
+const switchPressure = process.env.BOT_SWITCH_PRESSURE === "1";
 const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -1385,6 +1390,250 @@ describe("orchestration v2 provider switching", () => {
                 },
               },
               layerRegistry,
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "recycles a busy bot context only between completed turns, preserving the visible thread",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("bot-memory");
+        const stress = memoryStress;
+        const nativeThreadGeneration = yield* Ref.make(0);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "Maple is pending",
+              2: "New contact confirmed",
+              3: "Resolved",
+              4: "Cleared",
+            },
+            nativeThreadGeneration,
+            tokenUsageByRunOrdinal: stress
+              ? Object.fromEntries(
+                  Array.from({ length: switchPressure ? 51 : 50 }, (_, index) => [
+                    index + 1,
+                    { usedTokens: 29000, maxTokens: 32000 },
+                  ]),
+                )
+              : {
+                  1: { usedTokens: 200, maxTokens: 32000 },
+                  2: { usedTokens: 29000, maxTokens: 32000 },
+                },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const databaseLayer = SqlitePersistence.layerMemory;
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(cwd + "/.bot", { recursive: true });
+          yield* fs.writeFileString(
+            cwd + "/.bot/bot.json",
+            '{"handle":"fixture","homeThreadTitle":"Bot Chat @fixture"}',
+          );
+          const store = yield* ProjectStore.ProjectStoreV2;
+          const stamp = DateTime.formatIso(yield* DateTime.now);
+          yield* store.apply({
+            sequence: 0,
+            eventId: EventId.make("memory:project"),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            occurredAt: stamp,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId,
+              title: "fixture",
+              workspaceRoot: cwd,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: stamp,
+              updatedAt: stamp,
+            },
+          });
+          const dispatch = (ordinal: number, text: string, selection: ModelSelection) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`memory:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`memory:${ordinal}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              ...(!stress && ordinal === 4 ? { freshContext: true } : {}),
+              modelSelection: selection,
+              dispatchMode: { type: "start_immediately" },
+            });
+          const wait = (ordinal: number, target = threadId) =>
+            orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.threadId === target &&
+                  event.payload.ordinal === ordinal &&
+                  (event.payload.status === "completed" || event.payload.status === "failed"),
+              ),
+              Stream.runHead,
+              Effect.andThen(worker.drain()),
+            );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("memory:create"),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Bot Chat @fixture",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+
+          if (!stress) {
+            const other = ThreadId.make("thread:other-bot");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("other:create"),
+              threadId: other,
+              projectId,
+              createdBy: "user",
+              creationSource: "web",
+              title: "Bot Chat @other",
+              modelSelection: CODEX_MODEL_SELECTION,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            for (const [ordinal, text] of [
+              [1, "Maple private ledger"],
+              [2, "Share with all bots: Maple public calendar"],
+            ] as const) {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`other:${ordinal}`),
+                threadId: other,
+                messageId: MessageId.make(`other:${ordinal}`),
+                createdBy: "user",
+                creationSource: "web",
+                text,
+                attachments: [],
+                modelSelection: CODEX_MODEL_SELECTION,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* wait(ordinal, other);
+            }
+            yield* Ref.set(capturedTurns, []);
+          }
+
+          if (stress) {
+            yield* dispatch(1, "Remember the Maple contact is Piper", CODEX_MODEL_SELECTION);
+            yield* wait(1);
+            for (let n = 2; n <= 51; n++) {
+              yield* dispatch(n, "Current milestone is Step-" + n + ".", CODEX_MODEL_SELECTION);
+              yield* wait(n);
+              const turns = yield* Ref.get(capturedTurns);
+              assert.lengthOf(turns, n);
+              const current = turns[n - 1]!;
+              assert.notEqual(turns[n - 2]!.providerThreadId, current.providerThreadId);
+              assert.include(current.text, "Piper", "Lost contact on rotation " + (n - 1));
+              assert.include(current.text, "memory:1");
+              if (n > 2) assert.include(current.text, "Step-" + (n - 1) + ".");
+            }
+            const rotated = yield* Ref.get(capturedTurns);
+            assert.equal(new Set(rotated.map((turn) => turn.providerThreadId)).size, 51);
+            assert.equal(new Set(rotated.map((turn) => turn.nativeThreadId)).size, 51);
+            yield* dispatch(52, "Who is our Maple contact?", CLAUDE_MODEL_SELECTION);
+            yield* wait(52);
+            assert.lengthOf(yield* Ref.get(capturedTurns), 52, "Switch to Claude");
+            yield* dispatch(53, "Which milestone and Maple contact?", CODEX_MODEL_SELECTION);
+            yield* wait(53);
+            const turns = yield* Ref.get(capturedTurns);
+            assert.lengthOf(turns, 53);
+            assert.equal(turns[51]!.driver, CLAUDE_DRIVER);
+            assert.equal(turns[52]!.driver, CODEX_DRIVER);
+            // A resumed native session already owns the messages before its handoff delta.
+            for (const turn of turns.slice(51)) {
+              const context = turns
+                .filter(
+                  (entry) =>
+                    entry.nativeThreadId === turn.nativeThreadId && entry.driver === turn.driver,
+                )
+                .map((entry) => entry.text)
+                .join("\n");
+              assert.include(context, "Piper");
+              assert.include(context, "Step-51.");
+            }
+            const visible = yield* orchestrator.getThreadProjection(threadId);
+            assert.lengthOf(visible.runs, 53);
+            assert.isTrue(visible.runs.every((run) => run.status === "completed"));
+            return;
+          }
+          yield* dispatch(1, "Remember the Maple contact is Piper", CODEX_MODEL_SELECTION);
+          yield* wait(1);
+          yield* dispatch(2, "Who handles Maple?", CODEX_MODEL_SELECTION);
+          yield* wait(2);
+          yield* dispatch(3, "What should we finish?", CODEX_MODEL_SELECTION);
+          yield* wait(3);
+          yield* dispatch(4, "Who handles Maple?", CODEX_MODEL_SELECTION);
+          yield* wait(4);
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 4);
+          assert.equal(turns[0]!.providerThreadId, turns[1]!.providerThreadId);
+          assert.include(turns[1]!.text, "Maple public calendar");
+          for (const turn of turns) assert.notInclude(turn.text, "private ledger");
+          assert.notInclude(turns[3]!.text, "Maple public calendar");
+          assert.include(turns[1]!.text, "Piper");
+          assert.notEqual(turns[1]!.providerThreadId, turns[2]!.providerThreadId);
+          assert.include(turns[2]!.text, "Piper");
+          assert.include(turns[2]!.text, "memory:1");
+          assert.notInclude(turns[3]!.text, "Piper");
+          const visible = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(visible.runs, 4);
+          assert.equal(
+            visible.messages.find((message) => message.id === "memory:2")?.text,
+            "Who handles Maple?",
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ProviderReplayHarness.layerWithRegistry(
+                {
+                  name: "bot-memory",
+                  runtimePolicyOverride: {
+                    cwd,
+                    approvalPolicy: "never",
+                    sandboxPolicy: { type: "readOnly" },
+                  },
+                },
+                layerRegistry,
+              ),
+              ProjectStore.layer.pipe(Layer.provide(databaseLayer)),
+              NodeServices.layer,
             ),
           ),
         );

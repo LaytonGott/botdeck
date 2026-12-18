@@ -238,6 +238,8 @@ function DiffFileHeaderSuffix({
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;
+  /** The chat's thread; a page that shows a chat without its thread in the URL must pass it. */
+  threadRef?: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
@@ -245,6 +247,7 @@ interface DiffPanelProps {
 
 export default function DiffPanel({
   mode = "inline",
+  threadRef,
   composerDraftTarget,
   workspaceMutationId,
   visible,
@@ -275,15 +278,14 @@ export default function DiffPanel({
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
-  const routeThreadRef = useThreadRouteRef();
-  const activeThreadId = routeThreadRef?.threadId ?? null;
-  const serverThread = useQuietThreadShell(routeThreadRef);
+  const urlThreadRef = useThreadRouteRef();
   // A new thread has no server thread yet; its draft names the checkout to diff.
   const draftThread = useComposerDraftStore((store) =>
-    routeThreadRef === null && typeof composerDraftTarget === "string"
-      ? store.getDraftSession(composerDraftTarget)
-      : null,
+    typeof composerDraftTarget === "string" ? store.getDraftSession(composerDraftTarget) : null,
   );
+  const routeThreadRef = draftThread === null ? (threadRef ?? urlThreadRef) : null;
+  const activeThreadId = routeThreadRef?.threadId ?? null;
+  const serverThread = useQuietThreadShell(routeThreadRef);
   const activeThread = serverThread ?? draftThread;
   const panelThreadRef =
     routeThreadRef ??

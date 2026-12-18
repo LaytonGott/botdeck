@@ -83,6 +83,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import { workspaceComposesAtom } from "../layout/workspace/workspace-selection-store";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -311,15 +312,21 @@ export function CommandPalette(props: {
       .filter((match) => match.source === "user" || match.source === "assistant")
       .map((match) => [scopedThreadKey(match.environmentId, match.threadId), match]),
   );
+  // Bots has no compose, so the palette offers nothing that starts a thread or draft there.
+  const composes = useAtomValue(workspaceComposesAtom);
   const items = useMemo(() => {
     const actions: CommandPaletteItem[] = [
-      {
-        key: "newTask",
-        kind: "action",
-        title: gt`New thread in…`,
-        searchTerms: ["new task", "chat", "create", "project"],
-        run: () => runCommand("newTask"),
-      },
+      ...(composes
+        ? [
+            {
+              key: "newTask",
+              kind: "action" as const,
+              title: gt`New thread in…`,
+              searchTerms: ["new task", "chat", "create", "project"],
+              run: () => runCommand("newTask"),
+            },
+          ]
+        : []),
       {
         key: "addProject",
         kind: "action",
@@ -370,7 +377,7 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
-    if (canTriage) {
+    if (canTriage && composes) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
         key: "triage",
@@ -391,7 +398,7 @@ export function CommandPalette(props: {
     const activeProject = activeThread
       ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
       : null;
-    if (activeProject) {
+    if (activeProject && composes) {
       actions.unshift({
         key: "newThread",
         kind: "action",
@@ -468,7 +475,7 @@ export function CommandPalette(props: {
       }
     }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
-      .filter((project) => project.archivedAt == null)
+      .filter((project) => composes && project.archivedAt == null)
       .map((project) => ({
         key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
         kind: "project",
@@ -534,6 +541,7 @@ export function CommandPalette(props: {
     return [...actions, ...projectItems, ...threadItems];
   }, [
     selectTab,
+    composes,
     activeThread,
     activeThreadRef,
     environments.length,

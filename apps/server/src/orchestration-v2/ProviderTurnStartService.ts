@@ -56,6 +56,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
+import { botTitle, isBotHome, reserveBotMemory } from "./BotMemory.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -362,7 +363,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
-  "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+  "BotDeck could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -2295,7 +2296,47 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const recalled =
+        !slashCommand &&
+        !manualResume &&
+        !goalCommand &&
+        !run.freshContext &&
+        !run.delegatedCompletion &&
+        !run.restartContinuationOfRunId &&
+        !run.usageLimitContinuationOfRunId &&
+        !run.manualContinuationOfRunId &&
+        providerMessage.scheduledTaskId === undefined &&
+        providerMessage.senderThreadId === undefined &&
+        providerMessage.notification === undefined &&
+        !projection.thread.worktreePath &&
+        sideChatHandoff === undefined &&
+        !effectiveHandoffs.some((entry) =>
+          entry.summaryText.startsWith("BotDeck historical evidence."),
+        ) &&
+        botTitle(projection.thread.title)
+          ? yield* Effect.gen(function* () {
+              if (
+                !(yield* isBotHome(
+                  fileSystem,
+                  path,
+                  resolvedRuntimePolicy.cwd,
+                  projection.thread.title,
+                ))
+              )
+                return "";
+              return yield* projectionStore.getBotMemory({
+                projectId: projection.thread.projectId,
+                threadId: input.threadId,
+                before: run.ordinal,
+                boundary: contextBoundaryOrdinal(projection),
+                prompt: userText,
+                checkpoint: false,
+                constraintsOnly: effectiveHandoffs.length > 0 || retryHandoff.handoffs.length > 0,
+              });
+            }).pipe(Effect.orElseSucceed(() => ""))
+          : "";
       const carriesPendingContext =
+        recalled !== "" ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
@@ -2506,11 +2547,19 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          const memory =
+            recalled && !compact
+              ? reserveBotMemory(
+                  recalled,
+                  yield* deliveryTarget.budget,
+                  effectiveHandoffs.length + retryHandoff.handoffs.length > 0,
+                )
+              : undefined;
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
             providerThread: targetThread,
-            budget: deliveryTarget.budget,
+            budget: memory?.remaining ?? deliveryTarget.budget,
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}
@@ -2539,7 +2588,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, restartNote, memory?.packet ?? ""]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

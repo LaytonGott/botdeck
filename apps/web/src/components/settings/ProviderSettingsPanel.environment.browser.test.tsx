@@ -255,7 +255,7 @@ describe("EnvironmentProviderSettings routing", () => {
     await setProviders([provider()]);
     await using _screen = await render(panel({ targetInstanceId: customId }));
     await expect
-      .element(page.getByText("This provider instance is no longer available on this device."))
+      .element(page.getByText("This account is no longer available on this device."))
       .toBeVisible();
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
@@ -599,6 +599,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
   it("commits interval drafts on blur and Enter and allows retrying rejected edits", async () => {
     await setup();
     await using _screen = await render(panel());
+    await page.getByText("Developer", { exact: true }).last().click();
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
     await userEvent.type(input, "{ArrowUp}{ArrowDown}");
@@ -658,6 +659,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
   it("restores the saved interval when a cleared field loses focus", async () => {
     await setup();
     await using _screen = await render(panel());
+    await page.getByText("Developer", { exact: true }).last().click();
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}");
@@ -672,7 +674,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await setProviders([provider()]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
 
-    const updateButton = page.getByRole("button", { name: "Update now" });
+    const updateButton = page.getByRole("button", { name: "Update now", exact: true }).last();
     await expect.element(updateButton).toBeVisible();
     await userEvent.click(updateButton);
 

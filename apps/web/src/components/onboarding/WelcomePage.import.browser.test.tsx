@@ -320,12 +320,16 @@ async function click(label: string) {
 }
 
 // Agent history is read only after "Find my projects", so most cases press it right away.
-async function mountWelcome({ findProjects = true } = {}) {
+async function mountWelcome({ findProjects = true, offerProjectImport = true } = {}) {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(
     await render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <WelcomePage environmentId={primaryId} onDone={state.onDone} />
+        <WelcomePage
+          environmentId={primaryId}
+          onDone={state.onDone}
+          offerProjectImport={offerProjectImport}
+        />
       </RegistryContext.Provider>,
     ),
   );
@@ -405,6 +409,23 @@ it("reads no agent history until Find my projects is pressed, which can also all
     },
   });
   await vi.waitFor(() => button("Import 2 projects and start"));
+});
+
+it("hides project import when it is not offered, and Start finishes without one", async () => {
+  using _now = setup();
+  localStorage.setItem(
+    welcomeImportSelectionKey(primaryId),
+    JSON.stringify({ knownKeys: ["a"], keys: ["a"], optedOut: false }),
+  );
+  await using _screen = await mountWelcome({ findProjects: false, offerProjectImport: false });
+  expect(pageText()).not.toContain("Bring in your projects");
+  expect(pageText()).not.toContain("Find my projects");
+  expect(state.scan).not.toHaveBeenCalled();
+
+  await click("Start");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.createProject).not.toHaveBeenCalled();
+  expect(state.importThreads).not.toHaveBeenCalled();
 });
 
 it("rechecks after project creation and can retry its history without recreating the project", async () => {

@@ -41,6 +41,7 @@ export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
+    isPackaged: Electron.app.isPackaged,
     env: process.env,
     homeDirectory,
     joinPath: NodePath.posix.join,
@@ -78,6 +79,7 @@ export const make = Effect.gen(function* () {
 
     if (linux !== null) {
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
+        isPackaged: Electron.app.isPackaged,
         env: process.env,
         homeDirectory,
         joinPath: NodePath.posix.join,

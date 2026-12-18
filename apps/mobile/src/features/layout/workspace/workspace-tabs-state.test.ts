@@ -13,6 +13,7 @@ import {
   workspaceSearchBottomClearance,
   workspaceDockBottomClearance,
   workspaceUsesColumns,
+  workspaceTabOf,
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from "./workspace-tabs-state";
@@ -61,42 +62,72 @@ describe("workspace root navigation", () => {
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
+    expect(workspaceUsesColumns("bots")).toBe(true);
+    expect(workspaceUsesColumns("bots", false)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
   });
 
   it("keeps the registered defaults while customization is unavailable", () => {
-    expect(resolveWorkspaceTabOrder(undefined)).toEqual([
-      "threads",
-      "pullRequests",
-      "issues",
-      "usage",
-    ]);
+    expect(resolveWorkspaceTabOrder(undefined)).toEqual(["bots", "usage"]);
     expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual(
       resolveWorkspaceTabOrder(undefined),
     );
+    expect(resolveWorkspaceTabOrder(["threads", "pullRequests", "issues", "usage"])).toEqual([
+      "bots",
+      "usage",
+    ]);
+  });
+
+  it("opens on Bots, including an Android cold start with no page", () => {
+    expect(initialWorkspaceTabsState().selectedTab).toBe("bots");
+    expect(workspaceTabOf(undefined)).toBe("bots");
+    expect(workspaceTabOf("Home")).toBe("bots");
+  });
+
+  it("keeps Bots selected when a chat opens, with the chat as its detail", () => {
+    expect(workspaceTabOf("Thread")).toBe("bots");
+    expect(workspaceTabOf("PullRequest")).toBe("pullRequests");
+    expect(workspaceTabOf("Issue")).toBe("issues");
+    const onBots = selected("bots");
+    expect(onBots.selectedTab).toBe("bots");
+    const opened = workspaceTabsReducer(onBots, { type: "select", tab: workspaceTabOf("Thread") });
+    expect(opened).toBe(onBots);
+    expect(opened.selectedTab).toBe("bots");
+    const fromUsage = workspaceTabsReducer(selected("usage"), {
+      type: "select",
+      tab: workspaceTabOf("Thread"),
+    });
+    expect(fromUsage.selectedTab).toBe("bots");
+  });
+
+  it("keeps the Bots search apart from the other lists", () => {
+    let state = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
+    state = workspaceTabsReducer(state, { type: "query", query: "main" });
+    expect(state.tabs.bots).toMatchObject({ query: "main", searchMode: "active" });
+    expect(state.tabs.threads).toMatchObject({ query: "", searchMode: "resting" });
   });
 
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
     let state = initialWorkspaceTabsState();
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 640 });
+    state = workspaceTabsReducer(state, { type: "scroll", tab: "bots", offset: 640 });
     state = workspaceTabsReducer(state, { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "keyboard" });
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 160 });
+    state = workspaceTabsReducer(state, { type: "scroll", tab: "bots", offset: 160 });
     state = workspaceTabsReducer(state, { type: "expand" });
     state = workspaceTabsReducer(state, { type: "select", tab: "pullRequests" });
     expect(state.tabs.pullRequests.query).toBe("");
     state = workspaceTabsReducer(state, { type: "scroll", tab: "pullRequests", offset: 240 });
     state = workspaceTabsReducer(state, { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "navigation" });
-    state = workspaceTabsReducer(state, { type: "select", tab: "threads" });
-    expect(state.tabs.threads).toMatchObject({
+    state = workspaceTabsReducer(state, { type: "select", tab: "bots" });
+    expect(state.tabs.bots).toMatchObject({
       query: "keyboard",
       scrollOffset: 160,
       searchMode: "expanded",
     });
     state = workspaceTabsReducer(state, { type: "cancel" });
-    expect(state.tabs.threads).toMatchObject({
+    expect(state.tabs.bots).toMatchObject({
       query: "",
       scrollOffset: 640,
       searchMode: "resting",
@@ -110,32 +141,32 @@ describe("workspace root navigation", () => {
 
   it("clear keeps search active without losing the position cancel restores", () => {
     let state = initialWorkspaceTabsState();
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 500 });
+    state = workspaceTabsReducer(state, { type: "scroll", tab: "bots", offset: 500 });
     state = workspaceTabsReducer(state, { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "diff" });
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 80 });
+    state = workspaceTabsReducer(state, { type: "scroll", tab: "bots", offset: 80 });
     state = workspaceTabsReducer(state, { type: "query", query: "" });
     state = workspaceTabsReducer(state, { type: "search" });
-    expect(state.tabs.threads).toMatchObject({
+    expect(state.tabs.bots).toMatchObject({
       query: "",
       searchMode: "active",
       searchEntryOffset: 500,
     });
-    expect(workspaceTabsReducer(state, { type: "cancel" }).tabs.threads.scrollOffset).toBe(500);
+    expect(workspaceTabsReducer(state, { type: "cancel" }).tabs.bots.scrollOffset).toBe(500);
   });
 
   it("keeps the Settings search apart from the tab Settings opened over", () => {
     let state = workspaceTabsReducer(initialWorkspaceTabsState(), {
       type: "query",
       query: "diff",
-      tab: "threads",
+      tab: "bots",
     });
     state = workspaceTabsReducer(state, { type: "search", tab: "settings" });
     state = workspaceTabsReducer(state, { type: "query", query: "theme", tab: "settings" });
     expect(state.tabs.settings).toMatchObject({ query: "theme", searchMode: "active" });
     state = workspaceTabsReducer(state, { type: "cancel", tab: "settings" });
     expect(state.tabs.settings).toMatchObject({ query: "", searchMode: "resting" });
-    expect(state.tabs.threads.query).toBe("diff");
+    expect(state.tabs.bots.query).toBe("diff");
   });
 
   it("applying an empty-query view resets the position that search cancellation restores", () => {
@@ -163,8 +194,8 @@ describe("workspace root navigation", () => {
     let state = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "keyboard" });
     state = workspaceTabsReducer(state, { type: "select", tab: "pullRequests" });
-    state = workspaceTabsReducer(state, { type: "expand", tab: "threads" });
-    expect(state.tabs.threads).toMatchObject({ query: "keyboard", searchMode: "expanded" });
+    state = workspaceTabsReducer(state, { type: "expand", tab: "bots" });
+    expect(state.tabs.bots).toMatchObject({ query: "keyboard", searchMode: "expanded" });
     expect(state.tabs.pullRequests.searchMode).toBe("resting");
     expect(workspaceTabsReducer(state, { type: "select", tab: "pullRequests" })).toBe(state);
   });
@@ -174,43 +205,43 @@ describe("workspace root navigation", () => {
     const closed = workspaceTabsReducer(opened, { type: "expand" });
     const filtered = workspaceTabsReducer(closed, { type: "query", query: "skia" });
 
-    expect(shouldRestoreNativeSearch(closed.tabs.threads, false)).toBe(false);
-    expect(shouldRestoreNativeSearch(closed.tabs.threads, true)).toBe(true);
-    expect(shouldRestoreNativeSearch(filtered.tabs.threads, false)).toBe(true);
-    expect(shouldRestoreNativeSearch(opened.tabs.threads, false)).toBe(true);
-    expect(shouldRestoreNativeSearch(initialWorkspaceTabsState().tabs.threads, true)).toBe(false);
+    expect(shouldRestoreNativeSearch(closed.tabs.bots, false)).toBe(false);
+    expect(shouldRestoreNativeSearch(closed.tabs.bots, true)).toBe(true);
+    expect(shouldRestoreNativeSearch(filtered.tabs.bots, false)).toBe(true);
+    expect(shouldRestoreNativeSearch(opened.tabs.bots, false)).toBe(true);
+    expect(shouldRestoreNativeSearch(initialWorkspaceTabsState().tabs.bots, true)).toBe(false);
   });
 
   it("returns from Usage without losing list state", () => {
     let state = workspaceTabsReducer(initialWorkspaceTabsState(), {
       type: "query",
       query: "retained",
-      tab: "threads",
+      tab: "bots",
     });
     for (const tab of ["usage"] as const) {
       state = workspaceTabsReducer(state, { type: "select", tab });
       expect(state.selectedTab).toBe(tab);
       expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);
     }
-    state = workspaceTabsReducer(state, { type: "select", tab: "threads" });
-    expect(state.tabs.threads.query).toBe("retained");
+    state = workspaceTabsReducer(state, { type: "select", tab: "bots" });
+    expect(state.tabs.bots.query).toBe("retained");
   });
   it("a retained slot keeps its own tab after the user switches away, with live search state", () => {
     const registry = AtomRegistry.make();
     const base = Atom.make(initialWorkspaceTabsState());
-    const threadsSlot = pinnedWorkspaceTabsAtom(base, "threads");
-    using _mount = { [Symbol.dispose]: registry.mount(threadsSlot) };
+    const botsSlot = pinnedWorkspaceTabsAtom(base, "bots");
+    using _mount = { [Symbol.dispose]: registry.mount(botsSlot) };
     let state = workspaceTabsReducer(registry.get(base), { type: "select", tab: "issues" });
-    state = workspaceTabsReducer(state, { type: "query", query: "crash", tab: "threads" });
+    state = workspaceTabsReducer(state, { type: "query", query: "crash", tab: "bots" });
     registry.set(base, state);
-    expect(registry.get(threadsSlot).selectedTab).toBe("threads");
-    expect(registry.get(threadsSlot).tabs.threads.query).toBe("crash");
+    expect(registry.get(botsSlot).selectedTab).toBe("bots");
+    expect(registry.get(botsSlot).tabs.bots.query).toBe("crash");
   });
 
   it("opens Settings on native reselection instead of selecting its overflow section", () => {
-    const order = ["threads", "pullRequests", "usage"] as const;
+    const order = ["bots", "pullRequests", "usage"] as const;
     expect(workspaceTabForNativeSlot(order, "settings")).toBe("settings");
-    expect(workspaceTabForNativeSlot(order, "first")).toBe("threads");
+    expect(workspaceTabForNativeSlot(order, "first")).toBe("bots");
     expect(workspaceTabForNativeSlot(order, "third")).toBe("usage");
     expect(workspaceTabForNativeSlot(order, "removed")).toBeNull();
   });
@@ -254,7 +285,7 @@ vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
 vi.mock("./navigation-tabs", () => ({
-  useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
+  useEnabledNavigationTabs: () => ["bots", "usage"],
 }));
 vi.mock("./WorkspaceTabsContext", () => ({
   WorkspaceTabsContext: createContext(null),
@@ -279,6 +310,7 @@ vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, scale: 1, fabSize: 56 }),
 }));
 vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
+vi.mock("../../../bots/BotsTabScreen", () => ({ BotsTabScreen: () => null }));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
@@ -316,8 +348,8 @@ function pressBack() {
   return [...mocks.backListeners].reverse().some((listener) => listener());
 }
 
-it("Back from the Pulls tab returns to Threads instead of leaving the app", async () => {
-  using _actEnvironment = setup(false, false, selected("pullRequests"));
+it("Back from the Usage tab returns to Bots instead of leaving the app", async () => {
+  using _actEnvironment = setup(false, false, selected("usage"));
   const opened: string[] = [];
   mocks.openWorkspaceTab = (tab) => opened.push(tab);
   const root = createRoot(document.createElement("div"));
@@ -325,7 +357,7 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
   await act(async () => root.render(createElement(WorkspaceRootScreen)));
 
   expect(pressBack()).toBe(true);
-  expect(opened).toEqual(["threads"]);
+  expect(opened).toEqual(["bots"]);
 });
 
 it.each([

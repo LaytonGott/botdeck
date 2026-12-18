@@ -1,3 +1,4 @@
+import { brandDiagnosis, brandText } from "~/bots/branding/brandText";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -53,7 +54,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
           m,
         )
       : null;
-  return { diagnosis, state, relayOnly };
+  return { diagnosis: brandDiagnosis(diagnosis), state, relayOnly };
 }
 
 /** The failure headline alone, for banners outside Settings. */
@@ -217,7 +218,7 @@ export function ConnectionDiagnosisPanel({
           size="xs"
           variant="outline"
           onClick={() => {
-            const text = connectionDiagnosisText(hostLabel, diagnosis);
+            const text = brandText(connectionDiagnosisText(hostLabel, diagnosis));
             copyToClipboard(text, undefined);
           }}
         >

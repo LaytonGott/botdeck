@@ -16,14 +16,14 @@ import * as Stream from "effect/Stream";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { BOTS_PATH } from "../../bots/entry/botsCommand";
 import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { connectPairing } from "../../connection/onboarding";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { readLocalApi } from "../../localApi";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -37,6 +37,17 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+
+const EXTERNAL_LINK_ECHO_MS = 10_000;
+
+function isWebPageUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 /** A link handed over by the OS is a plain click: nothing about it asks for the browser. */
 const externalClick = {
@@ -87,8 +98,6 @@ export function DesktopWebLinkCoordinator() {
   const primaryEnvironment = usePrimaryEnvironment();
   const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const openChangeRequest = useOpenChangeRequestLink();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
-  const openThread = useNewThreadHandler();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
@@ -98,6 +107,7 @@ export function DesktopWebLinkCoordinator() {
   const httpBaseUrl = useEnvironmentHttpBaseUrl(primaryEnvironment?.environmentId ?? null);
   const queueRef = useRef(Promise.resolve());
   const pairedUrlsRef = useRef(new Set<string>());
+  const lastExternalLinkRef = useRef<{ readonly url: string; readonly at: number } | null>(null);
   const webLinks = window.desktopBridge?.webLinks;
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
@@ -150,38 +160,36 @@ export function DesktopWebLinkCoordinator() {
     });
   };
 
-  const startThread = async (url: string): Promise<ScopedThreadRef | null> => {
-    const environmentId = scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
-    if (environmentId === null) {
+  // BotDeck has no scratch Code thread to preview a link in, so the system browser opens it.
+  // Only web pages go out: the OS would launch a file: or other-scheme link as a program.
+  // When this app is the system browser, the link comes straight back; stop instead of looping.
+  const openInSystemBrowser = async (url: string) => {
+    const api = readLocalApi();
+    const last = lastExternalLinkRef.current;
+    if (
+      !api ||
+      !isWebPageUrl(url) ||
+      (last?.url === url && Date.now() - last.at < EXTERNAL_LINK_ECHO_MS)
+    ) {
+      lastExternalLinkRef.current = null;
       reportFailure(url);
-      return null;
+      return;
     }
-    const project = await openScratchProject(environmentId, gt`Could not open the link`);
-    if (!project) return null;
-    const opened = await openThread(scopeProjectRef(project.environmentId, project.id));
-    if (!opened) {
-      reportFailure(url);
-      return null;
-    }
-    const threadRef = scopeThreadRef(project.environmentId, opened.threadId);
-    useRightPanelStore.getState().requestMaximize(threadRef);
-    return threadRef;
+    lastExternalLinkRef.current = { url, at: Date.now() };
+    await api.shell.openExternal(url).catch(() => reportFailure(url));
   };
 
   const openInBrowser = useEffectEvent(async (url: string) => {
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const isFile = url.startsWith("file:");
-    // Only this machine's environment serves files, so fail before starting a thread.
-    if (isFile && httpBaseUrl === null) {
-      reportFailure(url);
+    const threadRef = threadShowingBrowser(
+      routeParams,
+      isFile ? (primaryEnvironment?.environmentId ?? null) : null,
+    );
+    if (threadRef === null) {
+      await openInSystemBrowser(url);
       return;
     }
-    const threadRef =
-      threadShowingBrowser(
-        routeParams,
-        isFile ? (primaryEnvironment?.environmentId ?? null) : null,
-      ) ?? (await startThread(url));
-    if (threadRef === null) return;
     const result = isFile
       ? httpBaseUrl === null
         ? null
@@ -210,9 +218,9 @@ export function DesktopWebLinkCoordinator() {
       await pairFromLink(pairingUrl);
       return;
     }
-    const appPath = promptLinkAppPath(url);
-    if (appPath !== null) {
-      await router.navigate({ href: appPath });
+    // Prompt links open Code threads, which BotDeck does not show, so they land on Bots.
+    if (promptLinkAppPath(url) !== null) {
+      await router.navigate({ to: BOTS_PATH });
       return;
     }
     const routeParams = router.state.matches.at(-1)?.params ?? {};
@@ -232,19 +240,21 @@ export function DesktopWebLinkCoordinator() {
     const openUnavailableCommit = () => {
       queueRef.current = queueRef.current.then(() => openInBrowser(url)).catch(() => undefined);
     };
-    if (openChangeRequest(externalClick, url, commitThreadRef, undefined, openUnavailableCommit))
+    // Only a commit opens in its thread; a pull request page is a Code view, so it opens like any other link.
+    if (
+      commitThreadRef &&
+      openChangeRequest(externalClick, url, commitThreadRef, undefined, openUnavailableCommit)
+    )
       return;
     await openInBrowser(url);
   });
 
   const receiveLink = useEffectEvent((url: string) => {
-    // A connected server publishes its config before its project snapshot, so a source control
-    // link delivered at launch would miss its project and fall through to the browser. Hold
-    // those links until discovery settles; an ordinary link never waits for it.
+    // A connected server publishes its config before its project snapshot, so a commit link
+    // delivered at launch would miss its project and fall through to the browser. Hold those
+    // links until discovery settles; an ordinary link never waits for it.
     const hold =
-      openPullRequestsInApp &&
-      (sourceControlClients.parseChangeRequestUrl(url) !== null ||
-        sourceControlClients.parseCommitUrl(url) !== null)
+      openPullRequestsInApp && sourceControlClients.parseCommitUrl(url) !== null
         ? projectsSettled()
         : Promise.resolve();
     void hold.then(() => {

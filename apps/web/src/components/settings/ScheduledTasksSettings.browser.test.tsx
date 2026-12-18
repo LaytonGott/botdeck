@@ -68,6 +68,7 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  shell: null as { readonly title: string; readonly projectId: ProjectId } | null,
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
@@ -91,6 +92,7 @@ function setup() {
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
+  state.shell = null;
   permissions.clear();
   taskLists.clear();
   permissions.set(environmentId, Atom.make(true));
@@ -190,6 +192,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+  useQuietThreadShell: (() => state.shell) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -286,7 +289,7 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
       );
       if (!editing) {
-        await screen.getByRole("button", { name: "New task" }).click();
+        await screen.getByRole("button", { name: "New routine" }).click();
         await page.getByRole("combobox", { name: "Workspace" }).click();
         await page.getByRole("option", { name: "Use the project checkout" }).click();
       }
@@ -350,7 +353,7 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
-    const create = screen.getByRole("button", { name: "New task" });
+    const create = screen.getByRole("button", { name: "New routine" });
     await expect.element(create).toBeEnabled();
     await act(() => registry.set(permissions.get(secondaryId)!, false));
     await expect.element(create).toBeDisabled();
@@ -371,10 +374,8 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
-    await expect
-      .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
-      .toBeVisible();
-    await expect.element(screen.getByText("No scheduled tasks")).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("status", { name: "Loading routines…" })).toBeVisible();
+    await expect.element(screen.getByText("No routines")).not.toBeInTheDocument();
 
     await act(() =>
       registry.set(
@@ -383,9 +384,9 @@ describe("ScheduledTasksSettings", () => {
       ),
     );
     await expect.element(screen.getByText("Review issues")).toBeVisible();
-    await expect.element(screen.getByText("No scheduled tasks")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("No routines")).not.toBeInTheDocument();
     await expect
-      .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
+      .element(screen.getByRole("status", { name: "Loading routines…" }))
       .not.toBeInTheDocument();
   });
 
@@ -393,7 +394,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.secondary = true;
     await using screen = await render(<ScheduledTasksSettings />);
-    await screen.getByRole("button", { name: "New task" }).click();
+    await screen.getByRole("button", { name: "New routine" }).click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
   });
 
@@ -401,7 +402,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.connected = false;
     await using screen = await render(<ScheduledTasksSettings />);
-    await expect.element(screen.getByRole("button", { name: "New task" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "New routine" })).toBeDisabled();
   });
 
   it("keeps a linked task's unsaved edits across a disconnect and reconnect", async () => {
@@ -441,7 +442,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.tasksLoaded = false;
     await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
+    await userEvent.click(page.getByRole("button", { name: "New routine" }));
     const dialog = page.getByRole("dialog");
     const name = dialog.getByRole("textbox", { name: "Name" });
     await userEvent.fill(name, "My draft");
@@ -449,7 +450,7 @@ describe("ScheduledTasksSettings", () => {
     state.tasksLoaded = true;
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
 
-    await expect.element(dialog.getByRole("heading", { name: "New task" })).toBeInTheDocument();
+    await expect.element(dialog.getByRole("heading", { name: "New routine" })).toBeInTheDocument();
     await expect.element(name).toHaveValue("My draft");
   });
 
@@ -487,7 +488,7 @@ describe("ScheduledTasksSettings", () => {
   it("keeps a new task's draft when the user clicks outside the editor", async () => {
     setup();
     await using _screen = await render(<ScheduledTasksSettings />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
+    await userEvent.click(page.getByRole("button", { name: "New routine" }));
     const dialog = page.getByRole("dialog");
     const name = dialog.getByRole("textbox", { name: "Name" });
     await userEvent.fill(name, "My draft");
@@ -496,5 +497,21 @@ describe("ScheduledTasksSettings", () => {
 
     await expect.element(dialog).toHaveAttribute("data-open");
     await expect.element(name).toHaveValue("My draft");
+  });
+  it("links a task bound to a bot's chat to that bot, not to a Code thread", async () => {
+    setup();
+    state.shell = { title: "Bot Chat @scout", projectId };
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect
+      .element(screen.getByRole("link", { name: "Bot Chat @scout" }))
+      .toHaveAttribute("href", `/bots/${environmentId}/${projectId}`);
+  });
+
+  it("shows another bound thread's title without a link", async () => {
+    setup();
+    state.shell = { title: "Fix login bug", projectId };
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("Fix login bug")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Fix login bug" }).query()).toBeNull();
   });
 });

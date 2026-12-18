@@ -17,7 +17,7 @@ export type WorkspaceTab = NavigationTab;
 export type WorkspaceSearchTab = WorkspaceTab | "settings";
 export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
-/** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
+/** Settings, Bots, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
   return settingsOpen || (tab !== "usage" && tab !== "workflows");
 }
@@ -47,19 +47,39 @@ function emptyTab(): WorkspaceTabState {
   return { query: "", searchMode: "resting", scrollOffset: 0, searchEntryOffset: 0 };
 }
 
-/** The list a workspace page belongs to. */
+/** The list a workspace page belongs to. A chat belongs to Bots, whose roster opens it. */
 export function workspaceTabOf(routeName: string | undefined): WorkspaceTab {
   if (routeName === "Issue") return "issues";
-  return routeName === "PullRequest" ? "pullRequests" : "threads";
+  return routeName === "PullRequest" ? "pullRequests" : "bots";
 }
 
-export function initialWorkspaceTabsState(
-  selectedTab: WorkspaceTab = "threads",
-): WorkspaceTabsState {
+/**
+ * Where Android's Back goes from a tab: the first listed tab. Undefined lets Back leave the app
+ * from that first tab, and keeps it for an open search.
+ */
+export function workspaceBackTab(
+  enabled: readonly WorkspaceTab[],
+  tab: WorkspaceTab,
+  searchResting: boolean,
+): WorkspaceTab | undefined {
+  const first = enabled[0];
+  return searchResting && first !== undefined && tab !== first ? first : undefined;
+}
+
+/**
+ * Bots has no compose: a bot's chat already exists, so a new thread or draft never starts there.
+ * Settings is its own destination, whichever list tab it opened over.
+ */
+export function workspaceTabComposes(tab: WorkspaceTab, settingsOpen: boolean) {
+  return settingsOpen || tab !== "bots";
+}
+
+export function initialWorkspaceTabsState(selectedTab: WorkspaceTab = "bots"): WorkspaceTabsState {
   return {
     selectedTab,
     selectionRevision: 0,
     tabs: {
+      bots: emptyTab(),
       threads: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),

@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -132,10 +133,13 @@ export function WelcomePage({
   environmentId,
   onDone,
   reviewProjects = false,
+  offerProjectImport = true,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
   readonly reviewProjects?: boolean;
+  /** Off, setup skips finding and importing projects; agents and the phone stay. */
+  readonly offerProjectImport?: boolean;
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
@@ -163,7 +167,7 @@ export function WelcomePage({
   const [scanRequested, setScanRequested] = useState(
     () => storedSelection !== null || reviewProjects,
   );
-  const scans = useProjectScans(scanRequested ? [environmentId] : []);
+  const scans = useProjectScans(scanRequested && offerProjectImport ? [environmentId] : []);
   // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
   const [importSelection, setImportSelectionState] = useState(storedSelection);
   const setImportSelection = (next: WelcomeImportSelection | null) => {
@@ -266,7 +270,7 @@ export function WelcomePage({
     onDone: finish,
   });
   // Without import permission, starting simply skips the projects.
-  const selected = projectImport.canWrite ? projectImport.selected : [];
+  const selected = projectImport.canWrite && offerProjectImport ? projectImport.selected : [];
   const newCount = selected.filter(projectImport.isNew).length;
   const start = () => {
     keepChoicesRef.current = scans.some((scan) => scan.data === null);
@@ -291,7 +295,7 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              <T>Welcome to T3 Code</T>
+              <T>Welcome to BotDeck</T>
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
               <T>
@@ -309,23 +313,25 @@ export function WelcomePage({
                 isPrimary={isPrimary}
                 onImportSourceEnabled={() => scans[0]?.refresh()}
               />
-              <div id={`projects:${environmentId}`}>
-                {scanRequested ? (
-                  <ProjectsSection
-                    environmentId={environmentId}
-                    scan={scans[0]}
-                    projectImport={projectImport}
-                    isImporting={isImporting}
-                    initiallyReviewing={reviewProjects}
-                  />
-                ) : (
-                  <FindProjectsSection
-                    environmentId={environmentId}
-                    disabled={isImporting}
-                    onFind={() => setScanRequested(true)}
-                  />
-                )}
-              </div>
+              {offerProjectImport ? (
+                <div id={`projects:${environmentId}`}>
+                  {scanRequested ? (
+                    <ProjectsSection
+                      environmentId={environmentId}
+                      scan={scans[0]}
+                      projectImport={projectImport}
+                      isImporting={isImporting}
+                      initiallyReviewing={reviewProjects}
+                    />
+                  ) : (
+                    <FindProjectsSection
+                      environmentId={environmentId}
+                      disabled={isImporting}
+                      onFind={() => setScanRequested(true)}
+                    />
+                  )}
+                </div>
+              ) : null}
               {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -376,7 +382,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       {telemetryOff === undefined ? (
         <T>
-          T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}
+          BotDeck collects pseudonymous product usage data to improve the app. To opt out, see the{" "}
           <a
             className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
             href={PRIVACY_POLICY_URL}
@@ -873,7 +879,7 @@ function FindProjectsSection({
           </span>
           <span className="block text-xs text-muted-foreground">
             <T>
-              T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the
+              BotDeck can read your <Var>{importSourcesLabel}</Var> session history to find the
               folders you worked in, and their git remotes.
             </T>
           </span>
@@ -1106,7 +1112,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
             <SmartphoneIcon className="size-4" />
           </RowIcon>
           <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-            <T>Use T3 Code on your phone</T>
+            <T>Use BotDeck on your phone</T>
           </span>
           <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
             {open ? gt`Hide` : gt`Set up`}
@@ -1132,7 +1138,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
                 size={124}
                 level="M"
                 marginSize={2}
-                title={gt`T3 Code app for iPhone and Android`}
+                title={gt`BotDeck app for iPhone and Android`}
               />
             </div>
           </div>
@@ -1353,7 +1359,7 @@ function AgentRow({
   const brokenMessage = isBrokenVersion(provider)
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
-  const detail =
+  const detail = brandOptional(
     state === "install"
       ? isInstallableDriver(provider.driver)
         ? null
@@ -1365,7 +1371,8 @@ function AgentRow({
             brokenMessage ??
             provider.message ??
             getProviderSummary(provider, messages).headline)
-          : (brokenMessage ?? getProviderSummary(provider, messages).headline);
+          : (brokenMessage ?? getProviderSummary(provider, messages).headline),
+  );
   return (
     <div className={cn("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1")}>
       <RowIcon>

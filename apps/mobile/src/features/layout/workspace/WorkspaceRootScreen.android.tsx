@@ -16,6 +16,7 @@ import { HomeRouteScreen } from "../../home/HomeRouteScreen";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
+import { BotsTabScreen } from "../../../bots/BotsTabScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
@@ -29,7 +30,7 @@ import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 import { usePaneRole } from "../../../components/ui/Pane";
 import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
-import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
+import { workspaceBackTab, workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 
@@ -81,16 +82,16 @@ function WorkspaceRoot() {
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
-  useHardwareBack(
-    tab !== "threads" && enabled.includes("threads") && searchResting === true,
-    () => {
-      selectTab("threads");
-      return true;
-    },
-  );
+  const backTab = workspaceBackTab(enabled, tab, searchResting === true);
+  useHardwareBack(backTab !== undefined, () => {
+    if (backTab) selectTab(backTab);
+    return true;
+  });
 
   const renderPane = (tab: WorkspaceTab) =>
-    tab === "threads" ? (
+    tab === "bots" && !layout.usesSplitView ? (
+      <BotsTabScreen />
+    ) : tab === "threads" ? (
       <HomeRouteScreen />
     ) : tab === "usage" || tab === "workflows" ? (
       <WorkspacePageFrame width={workspacePageWidth ?? null}>
@@ -102,9 +103,11 @@ function WorkspaceRoot() {
         <AppBar
           embedded
           title={
-            tab === "issues"
-              ? gt({ context: "screen title, list of issues" })`Issues`
-              : gt`Pull requests`
+            tab === "bots"
+              ? gt({ context: "screen title, list of bots" })`Bots`
+              : tab === "issues"
+                ? gt({ context: "screen title, list of issues" })`Issues`
+                : gt`Pull requests`
           }
         />
         <WorkspaceEmptyDetail tab={tab} />

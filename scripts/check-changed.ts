@@ -224,6 +224,75 @@ export const splitTests = (tests: Iterable<string>) => {
 };
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+export function compilerCoverageSelection(
+  files: ReadonlyArray<string>,
+  present: ReadonlyArray<string>,
+  tests: ReadonlySet<string>,
+) {
+  const normalize = (file: string) => file.replaceAll("\\", "/");
+  const normalized = files.map(normalize);
+  const existing = new Set(present.map(normalize));
+  // React Compiler coverage compiles every client source file, so run only the
+  // changed files' cases, in one extra step: a -t filter in the main test step
+  // would drop every other test. An app is skipped when the main step already
+  // runs its coverage file unfiltered. File filters mirror each coverage test.
+  return [
+    {
+      test: "apps/web/src/reactCompilerCoverage.test.ts",
+      root: "apps/web/src/",
+      compiled: (file: string) =>
+        /\.tsx?$/.test(file) && !/\.(test|browser)\.tsx?$/.test(file) && !file.endsWith(".gen.ts"),
+      // Web has only per-file cases.
+      always: [],
+    },
+    {
+      test: "apps/mobile/src/reactCompilerCoverage.test.ts",
+      root: "apps/mobile/src/",
+      compiled: (file: string) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file),
+      // The Metro, cache, and stale-allowlist cases check more than one file, deletions included.
+      always: ["^(?!.*compiles )"],
+    },
+  ].flatMap(({ test, root: appRoot, compiled, always }) => {
+    const changed = normalized.filter((file) => file.startsWith(appRoot) && compiled(file));
+    if (changed.length === 0 || tests.has(test)) return [];
+    const paths = changed.filter((file) => existing.has(file));
+    const pattern = [...paths.map((file) => `compiles ${escapeRegExp(file)}$`), ...always];
+    return pattern.length > 0 ? [{ test, paths, pattern }] : [];
+  });
+}
+
+const decodeCompilerReport = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      testResults: Schema.Array(
+        Schema.Struct({
+          assertionResults: Schema.Array(
+            Schema.Struct({ title: Schema.String, status: Schema.String }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+
+export const verifyCompilerReport = Effect.fn("checkChanged.verifyCompilerReport")(function* (
+  report: string,
+  paths: ReadonlyArray<string>,
+) {
+  const { testResults } = yield* decodeCompilerReport(report).pipe(
+    Effect.mapError((error) => error.message),
+  );
+  const passed = new Set(
+    testResults.flatMap((suite) =>
+      suite.assertionResults.filter((test) => test.status === "passed").map((test) => test.title),
+    ),
+  );
+  const missing = paths.filter((file) => !passed.has(`compiles ${file}`));
+  if (missing.length) {
+    return yield* Effect.fail(`React Compiler cases did not run: ${missing.join(", ")}`);
+  }
+});
+
 // A flag wins over its environment variable; either must be a positive integer.
 const override = Effect.fn("checkChanged.override")(function* (
   flagName: string,
@@ -360,38 +429,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests);
 
-  // React Compiler coverage compiles every client source file, so run only the
-  // changed files' cases, in one extra step: a -t filter in the main test step
-  // would drop every other test. An app is skipped when the main step already
-  // runs its coverage file unfiltered. File filters mirror each coverage test.
-  const compilerApps = [
-    {
-      test: "apps/web/src/reactCompilerCoverage.test.ts",
-      root: "apps/web/src/",
-      // Test names keep the repo-relative path.
-      name: (file: string) => file,
-      compiled: (file: string) =>
-        /\.tsx?$/.test(file) && !/\.(test|browser)\.tsx?$/.test(file) && !file.endsWith(".gen.ts"),
-      // Web has only per-file cases.
-      always: [],
-    },
-    {
-      test: "apps/mobile/src/reactCompilerCoverage.test.ts",
-      root: "apps/mobile/src/",
-      name: (file: string) => file.slice("apps/mobile/".length),
-      compiled: (file: string) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file),
-      // The Metro, cache, and stale-allowlist cases check more than one file, deletions included.
-      always: ["^(?!.*compiles )"],
-    },
-  ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
-    const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
-    if (changed.length === 0 || tests.has(test)) return [];
-    const names = changed
-      .filter((file) => present.includes(file))
-      .map((file) => `compiles ${escapeRegExp(name(file))}$`);
-    const pattern = [...names, ...always];
-    return pattern.length > 0 ? [{ test, names, pattern }] : [];
-  });
+  const compilerApps = compilerCoverageSelection(files, present, tests);
 
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
@@ -482,7 +520,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
-  const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
+  const compilerFiles = compilerApps.flatMap((app) => app.paths);
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
@@ -541,13 +579,32 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(compilerApps.length > 0
       ? [
           {
-            ...command(`react compiler (${compilerFiles} files)`, [
-              "test",
-              "run",
-              ...compilerApps.map((app) => app.test),
-              "-t",
-              compilerApps.flatMap((app) => app.pattern).join("|"),
-            ]),
+            name: `react compiler (${compilerFiles.length} files)`,
+            run: Effect.scoped(
+              Effect.gen(function* () {
+                const dir = yield* fs.makeTempDirectoryScoped();
+                const report = path.join(dir, "coverage.json");
+                const result = yield* vp([
+                  "test",
+                  "run",
+                  ...compilerApps.map((app) => app.test),
+                  "-t",
+                  compilerApps.flatMap((app) => app.pattern).join("|"),
+                  "--reporter=default",
+                  "--reporter=json",
+                  `--outputFile.json=${report}`,
+                ]);
+                if (!result.ok) return result;
+                return yield* fs.readFileString(report).pipe(
+                  Effect.mapError((error) => error.message),
+                  Effect.flatMap((json) => verifyCompilerReport(json, compilerFiles)),
+                  Effect.as(result),
+                  Effect.catch((error) =>
+                    Effect.succeed({ ok: false, output: `${result.output}\n${error}` }),
+                  ),
+                );
+              }),
+            ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message }))),
             serial: true,
           },
         ]

@@ -14,6 +14,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
+  isBotDeckHiddenSetting,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
   searchSettings,
@@ -88,11 +89,7 @@ describe("searchSettings", () => {
       }
     }
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
-      expect(searchSettings(query)[0]).toMatchObject({
-        id: "fallback-model",
-        to: "/settings/threads",
-        scope: "environment-defaults",
-      });
+      expect(searchSettings(query).map((item) => item.id)).not.toContain("fallback-model");
     }
   });
 
@@ -148,12 +145,12 @@ describe("searchSettings", () => {
 
   it("finds where subagents and side chats open by any of its names", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
-      expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");
+      expect(searchSettings(query).map((item) => item.id)).not.toContain("side-thread-open-target");
     }
   });
 
   it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
+    expect(searchSettings("routines")[0]).toMatchObject({
       id: "scheduled-tasks",
       to: "/settings/scheduled-tasks",
     });
@@ -161,12 +158,14 @@ describe("searchSettings", () => {
 
   it("matches normalized title substrings", () => {
     expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
-    expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);
-    expect(searchSettings("panel animations").map((item) => item.id)).toEqual(["panel-animations"]);
+    expect(searchSettings("glass").map((item) => item.id)).not.toContain("setting-glass-opacity");
+    expect(searchSettings("panel animations").map((item) => item.id)).not.toContain(
+      "panel-animations",
+    );
     expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
     const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
     try {
-      expect(searchSettings("GIT")[0]?.id).toBe("git-fetch-interval");
+      expect(searchSettings("GIT").map((item) => item.id)).not.toContain("git-fetch-interval");
       expect(localeLowerCase).not.toHaveBeenCalled();
     } finally {
       localeLowerCase.mockRestore();
@@ -296,13 +295,8 @@ describe("searchSettings", () => {
 
   it("finds rows by the titles shown on their pages", () => {
     for (const [title, id] of [
-      ["Automatic worktree cleanup", "storage-worktrees"],
-      ["Delete settled worktrees", "storage-worktrees"],
-      ["Delete worktrees with deleted threads", "storage-worktrees"],
-      ["Delete merged worktrees", "storage-worktrees"],
       ["Delete old browser artifacts", "storage-artifacts"],
       ["Delete old rotated logs", "storage-artifacts"],
-      ["Custom search URL", "browser-search-engine"],
       ["Native sessions", "providers"],
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
@@ -339,13 +333,80 @@ describe("searchSettings", () => {
       expect(
         searchSettings(query).map((item) => item.id),
         query,
-      ).toContain("project-overview");
+      ).not.toContain("project-overview");
     }
   });
 
   it("keeps catalog result ids unique", () => {
     const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("BotDeck settings", () => {
+  const availability = {
+    hasCloudPublicConfig: true,
+    hasEnvironment: true,
+    hasProviderSettingsEnvironment: true,
+    canManageLocalBackend: true,
+    isWslSettingsRowVisible: true,
+    hasThreadAutoSettlement: true,
+    hasPrimaryEnvironment: true,
+    hasSecretProvidersEnvironment: true,
+  };
+  const CODE_PAGES = [
+    "/settings/projects",
+    "/settings/source-control",
+    "/settings/worktrees",
+    "/settings/diffs",
+    "/settings/snap-shot",
+  ];
+
+  it("has no Code group, Diffs or SnapShots in the nav, and keeps the rest", () => {
+    for (const secrets of [false, true]) {
+      const groups = settingsNavGroups(secrets);
+      expect(groups.map((group) => group.heading)).not.toContain("Code");
+      const paths = groups.flatMap((group) => group.paths);
+      for (const path of CODE_PAGES) expect(paths).not.toContain(path);
+    }
+    expect(settingsNavGroups(true).flatMap((group) => group.paths)).toEqual([
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
+      "/settings/keybindings",
+      "/settings/voice",
+      "/settings/providers",
+      "/settings/threads",
+      "/settings/browser",
+      "/settings/devices",
+      "/settings/scheduled-tasks",
+      "/settings/connections",
+      "/settings/access",
+      "/settings/secrets",
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/about",
+      "/settings/archived",
+    ]);
+  });
+
+  it("leaves Code-only pages and rows out of search", () => {
+    const items = filterAvailableSettingsSearchItems(availability);
+    expect(items.filter((item) => CODE_PAGES.includes(item.to))).toEqual([]);
+    for (const query of ["auto-settle", "snooze", "boring sidebar", "side chats", "workflows"]) {
+      expect(
+        searchSettings(query, items).filter((item) => isBotDeckHiddenSetting(item.id)),
+      ).toEqual([]);
+    }
+    const ids = items.map((item) => item.id);
+    for (const id of ["project-grouping", "project-order", "working-shelf", "sidebar-row-layout"]) {
+      expect(ids).not.toContain(id);
+    }
+    // Bots pick their own model in their drawer, so search offers no default model row.
+    expect(ids).not.toContain("default-model");
+    expect(searchSettings("default model", items).map((item) => item.id)).not.toContain(
+      "default-model",
+    );
   });
 });
 
@@ -397,23 +458,9 @@ describe("auto-settlement search availability", () => {
   const loading = environment("loading", { loaded: false });
   const environments = [capable, offline, loading];
 
-  it("keeps results discoverable when one connected environment supports them", () => {
+  it("finds a connected environment that supports them", () => {
     const availability = getThreadAutoSettlementSearchAvailability(environments);
     expect(availability.eligibleEnvironmentIds).toEqual([capable.environmentId]);
-    const items = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: false,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: availability.eligibleEnvironmentIds.length > 0,
-    });
-    expect(searchSettings("auto-settle", items).map((item) => item.id)).toEqual([
-      "auto-settle-inactive-threads",
-      "auto-settle-merged-threads",
-      "days-before-auto-settle",
-      "keep-threads-with-pull-requests",
-    ]);
   });
 
   it.each([offline, loading])(
@@ -475,8 +522,10 @@ describe("source control host search items", () => {
   });
 
   it("finds the built-in hosts by their own words", () => {
-    expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
-    expect(searchSettings("ghes").map((item) => item.id)).toContain(
+    expect(searchSettings("codeberg", SETTINGS_SEARCH_ITEMS).map((item) => item.id)).toContain(
+      "source-control",
+    );
+    expect(searchSettings("ghes", SETTINGS_SEARCH_ITEMS).map((item) => item.id)).toContain(
       sourceControlHostSettingsSearchId("github"),
     );
   });
@@ -503,7 +552,7 @@ describe("movedSettingsPath", () => {
   });
 
   it("leaves current pages alone", () => {
-    expect(movedSettingsPath("/settings/general", "time-format")).toBeNull();
+    expect(movedSettingsPath("/settings/general", "time-format")).toBe("/settings/chat");
     expect(movedSettingsPath("/settings/general", "toString")).toBeNull();
     expect(movedSettingsPath("/settings/general", "constructor")).toBeNull();
     expect(movedSettingsPath("/settings/general", "__proto__")).toBeNull();

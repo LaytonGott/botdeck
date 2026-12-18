@@ -49,7 +49,11 @@ function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules
   return value !== null && (WORKTREE_SUBMODULES_OPTIONS as readonly string[]).includes(value);
 }
 
-export function ProjectDefaultsSettings({ category }: { category: ProjectSettingsCategory }) {
+export function ProjectDefaultsSettings({
+  category,
+}: {
+  category: ProjectSettingsCategory | "bots";
+}) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -144,11 +148,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       id="default-model"
       title={gt`Model`}
       description={
-        isProjectScope
-          ? gt`Model for new threads in this project.`
-          : !unavailable && modelSource !== "project" && automaticModel
-            ? gt`Default model for new threads, selected automatically. Projects can override it.`
-            : gt`Default model for new threads. Projects can override it.`
+        category === "bots"
+          ? gt`The model used when you create a bot.`
+          : isProjectScope
+            ? gt`Model for new threads in this project.`
+            : !unavailable && modelSource !== "project" && automaticModel
+              ? gt`Default model for new threads, selected automatically. Projects can override it.`
+              : gt`Default model for new threads. Projects can override it.`
       }
       status={
         mixedModel
@@ -348,6 +354,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   ) : null;
 
+  if (category === "bots") return modelRow;
   return (
     <SettingsSection
       id={category === "source-control" ? "source-control-defaults" : "project-defaults"}

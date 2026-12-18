@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import { ChildProcessSpawner } from "effect/process";
 
 import { makeCli } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
@@ -288,10 +289,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-link-test-" });
         const relayClientPath = `${baseDir}/bin/cloudflared`;
         yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
-        yield* fs.writeFileString(
-          relayClientPath,
-          `#!/bin/sh\necho "cloudflared version ${RelayClient.CLOUDFLARED_VERSION}"\n`,
-        );
+        yield* fs.writeFileString(relayClientPath, "");
         yield* fs.chmod(relayClientPath, 0o755);
         yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
         yield* fs.writeFileString(
@@ -320,8 +318,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           baseDir,
         ]).pipe(
           Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T3CODE_CLOUDFLARED_PATH: relayClientPath } }),
+            Layer.mergeAll(
+              Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
+                string: () =>
+                  Effect.succeed(`cloudflared version ${RelayClient.CLOUDFLARED_VERSION}`),
+              }),
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({ env: { T3CODE_CLOUDFLARED_PATH: relayClientPath } }),
+              ),
             ),
           ),
         );

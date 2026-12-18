@@ -14,6 +14,6 @@ function SecretsSettingsRoute() {
   const { isReady, environments } = useEnvironments();
   const allReported =
     isReady && environments.every((environment) => environment.serverConfig !== null);
-  if (!enabled && allReported) return <Navigate to="/settings/general" replace />;
+  if (!enabled && allReported) return <Navigate to="/settings/storage" replace />;
   return <SecretsSettingsPanel />;
 }

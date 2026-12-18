@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
   navigate: vi.fn(async (): Promise<void> => undefined),
   openScratchProject: vi.fn(async () => null),
+  openExternal: vi.fn(async (_url: string) => true),
+  toast: vi.fn(),
   confirm: vi.fn(async (_message: string) => true),
   connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
   localEnvironmentDisabled: false,
@@ -76,6 +78,10 @@ vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   })) as never,
 }));
 
+vi.mock(import("../ui/toast"), async (original) => {
+  const actual = await original();
+  return { ...actual, toastManager: { ...actual.toastManager, add: state.toast as never } };
+});
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => state.preview,
 }));
@@ -128,18 +134,6 @@ const project = {
   },
 } as EnvironmentProject;
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/9339";
-const pullRequestView = {
-  to: "/pull-requests",
-  search: {
-    involvement: "all",
-    state: "all",
-    repository: "effect-ts/effect",
-    number: 9339,
-    selectedHost: "github.com",
-    selectedProjectId: projectId,
-    selectedEnvironmentId: environmentId,
-  },
-};
 
 const pairingUrl = "https://vps.example.com/pair#token=ABC123";
 const pairLink = `t3code://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`;
@@ -165,6 +159,7 @@ async function mount(...urls: string[]) {
   stack.use(
     stubGlobal("desktopBridge", {
       getClientSettings: async () => null,
+      openExternal: state.openExternal,
       webLinks: {
         onOpen: (listener: (url: string) => void) => {
           deliver = listener;
@@ -186,23 +181,20 @@ async function mount(...urls: string[]) {
   return stack.move();
 }
 
-it("holds a launch PR link until project discovery settles, then opens the PR view", async () => {
-  setup();
-  await using _coordinator = await mount(pullRequestUrl);
-  expect(state.navigate).not.toHaveBeenCalled();
-  expect(state.openScratchProject).not.toHaveBeenCalled();
-
-  state.projects = [project];
-  const navigated = new Promise<void>((resolve) => {
-    state.navigate.mockImplementationOnce(async () => resolve());
-  });
-  await act(async () => {
-    appAtomRegistry.set(discoverySettled, true);
-    await navigated;
-  });
-  expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
-  expect(state.openScratchProject).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  "opens a launch PR link of a known repository in the system browser, not the Code PR view (Local disabled: %s)",
+  async (localEnvironmentDisabled) => {
+    setup();
+    state.localEnvironmentDisabled = localEnvironmentDisabled;
+    state.projects = [project];
+    await using _coordinator = await mount(pullRequestUrl);
+    await vi.waitFor(() =>
+      expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(pullRequestUrl),
+    );
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(state.openScratchProject).not.toHaveBeenCalled();
+  },
+);
 
 const sha = "a".repeat(40);
 const commitUrl = `https://github.com/Effect-TS/effect/pull/9339/commits/${sha}`;
@@ -271,12 +263,44 @@ it("opens a plain commit the workspace lacks like any other delivered link", asy
   appAtomRegistry.set(discoverySettled, true);
   const plainCommitUrl = `https://github.com/Effect-TS/effect/commit/${sha}`;
   await using _coordinator = await mount(plainCommitUrl);
-  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalledOnce());
-  // Handing it to the OS browser would loop when T3 Code is the default browser.
+  // BotDeck has no scratch thread to preview it in, so the system browser opens it.
+  await vi.waitFor(() => expect(state.openExternal).toHaveBeenCalledWith(plainCommitUrl));
+  expect(state.openScratchProject).not.toHaveBeenCalled();
   expect(state.openLink).not.toHaveBeenCalled();
   expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
+
+it("opens a link in the system browser once, and stops when it comes straight back", async () => {
+  setup();
+  const url = "https://example.com/docs";
+  await using _coordinator = await mount(url, url);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledOnce());
+  expect(state.openExternal.mock.calls).toEqual([[url]]);
+  expect(state.toast.mock.calls[0]![0]).toMatchObject({ title: "Could not open the link" });
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+});
+
+it.each(["file:///C:/Users/me/setup.exe", "smb://host/share/run.bat", "javascript:alert(1)"])(
+  "never hands %s to the system, since only web pages may leave the app",
+  async (url) => {
+    setup();
+    await using _coordinator = await mount(url);
+    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledOnce());
+    expect(state.toast.mock.calls[0]![0]).toMatchObject({ title: "Could not open the link" });
+    expect(state.openExternal).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["t3code://threads/local/thread?prompt=hi", "t3code://new?prompt=hi"])(
+  "opens Bots for the prompt link %s, never a Code thread",
+  async (link) => {
+    setup();
+    await using _coordinator = await mount(link);
+    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledWith({ to: "/bots" }));
+    expect(state.navigate).toHaveBeenCalledOnce();
+  },
+);
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {
   setup();
@@ -328,23 +352,4 @@ it("pairs with Local environment disabled, where there is no primary environment
   await vi.waitFor(() =>
     expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl }),
   );
-});
-
-it("holds a launch PR link with Local environment disabled until discovery settles", async () => {
-  setup();
-  state.localEnvironmentDisabled = true;
-  await using _coordinator = await mount(pullRequestUrl);
-  expect(state.navigate).not.toHaveBeenCalled();
-  expect(state.openScratchProject).not.toHaveBeenCalled();
-
-  state.projects = [project];
-  const navigated = new Promise<void>((resolve) => {
-    state.navigate.mockImplementationOnce(async () => resolve());
-  });
-  await act(async () => {
-    appAtomRegistry.set(discoverySettled, true);
-    await navigated;
-  });
-  expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
-  expect(state.openScratchProject).not.toHaveBeenCalled();
 });

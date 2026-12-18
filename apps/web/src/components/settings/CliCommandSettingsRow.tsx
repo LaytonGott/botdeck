@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
@@ -62,10 +63,10 @@ export function CliCommandSettingsRow() {
   const installed = state.installedPath !== null;
   const description = state.shadowedBy
     ? resolve(
-        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,
+        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use BotDeck's.`,
       )
     : !installed
-      ? resolve(msg("Run T3 Code's CLI as `t3` from any terminal."))
+      ? resolve(msg("Run BotDeck's CLI as `t3` from any terminal."))
       : state.onPath
         ? resolve(
             msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
@@ -83,28 +84,30 @@ export function CliCommandSettingsRow() {
               );
 
   return (
-    <SettingsRow
-      {...searchableSetting("cli-command")}
-      description={description}
-      control={
-        <div className="flex gap-2">
-          {state.pathSetup && !state.pathSetup.added ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => run("addToPath")}>
-              <T>Add to PATH</T>
+    <SettingsDisclosure label={resolve(msg("Developer"))}>
+      <SettingsRow
+        {...searchableSetting("cli-command")}
+        description={description}
+        control={
+          <div className="flex gap-2">
+            {state.pathSetup && !state.pathSetup.added ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => run("addToPath")}>
+                <T>Add to PATH</T>
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || (!installed && Boolean(state.shadowedBy))}
+              onClick={() => run(installed ? "uninstall" : "install")}
+            >
+              {installed
+                ? resolve(msg({ context: "verb, uninstalls the t3 command" })`Remove`)
+                : resolve(msg({ context: "verb, installs the t3 command" })`Install`)}
             </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || (!installed && Boolean(state.shadowedBy))}
-            onClick={() => run(installed ? "uninstall" : "install")}
-          >
-            {installed
-              ? resolve(msg({ context: "verb, uninstalls the t3 command" })`Remove`)
-              : resolve(msg({ context: "verb, installs the t3 command" })`Install`)}
-          </Button>
-        </div>
-      }
-    />
+          </div>
+        }
+      />
+    </SettingsDisclosure>
   );
 }

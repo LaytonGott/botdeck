@@ -3,7 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
@@ -19,7 +19,23 @@ const state = vi.hoisted(() => ({
   unlock: vi.fn(),
   badge: vi.fn(),
   settingsListeners: new Set<() => void>(),
+  shownBotChat: null as { environmentId: string; threadId: string } | null,
 }));
+vi.mock(import("../bots/shownBotChat"), async (original) => ({
+  ...(await original()),
+  readShownBotChat: (() => state.shownBotChat) as never,
+}));
+// Reading a bot's transcript needs a live environment; the copy itself is tested on its own.
+vi.mock(import("../bots/attention/botNotification"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    botCopyForThread: ((_registry: unknown, thread: { title: string }) => {
+      const handle = actual.botHandleFromChatTitle(thread.title);
+      return handle === null ? null : { title: `@${handle} needs you`, body: "Pick a date" };
+    }) as never,
+  };
+});
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
   return {
@@ -200,6 +216,7 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
+  state.shownBotChat = null;
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
   state.shells.set("two", shell());
@@ -216,7 +233,7 @@ function setup() {
       .mockImplementation(() => visibility as DocumentVisibilityState),
   );
   const routeListeners = new Set<() => void>();
-  const route = { params: {} as Record<string, string> };
+  const route = { routeId: "/_chat/", params: {} as Record<string, string> };
   const router = {
     state: { matches: [route] },
     navigate: state.navigate,
@@ -231,7 +248,14 @@ function setup() {
     },
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
     openThread: (environmentId: string, threadId: string) => {
+      route.routeId = "/_chat/$environmentId/$threadId";
       route.params = { environmentId, threadId };
+      for (const listener of routeListeners) listener();
+    },
+    openBotChat: (environmentId: string, projectId: string, threadId: string) => {
+      route.routeId = "/_chat/bots/$environmentId/$projectId";
+      route.params = { environmentId, projectId };
+      state.shownBotChat = { environmentId, threadId };
       for (const listener of routeListeners) listener();
     },
     changeSettings: () => {
@@ -250,10 +274,8 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     expect(state.badge).toHaveBeenLastCalledWith(1);
     const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
-    expect(state.navigate).toHaveBeenCalledWith({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
-    });
+    // Bots only: a thread that is not a bot's chat opens the roster, never Code.
+    expect(state.navigate).toHaveBeenCalledWith({ to: "/bots" });
     state.mode = "sound";
     app.changeSettings();
     expect(state.badge).toHaveBeenLastCalledWith(0);
@@ -466,4 +488,85 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it.each([true, false])(
+  "silences room threads while ordinary threads notify (focused %s)",
+  async (hasFocus) => {
+    await using app = setup();
+    state.mode = "notifications-and-sound";
+    state.inApp = true;
+    focused = hasFocus;
+    const room = { title: "Group Team @scout" };
+    state.shells.set("one", shell(room));
+    app.start();
+    state.badge.mockClear();
+    const completed = {
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:01:00Z" },
+    };
+    state.shells.set("one", shell({ ...room, ...completed }));
+    state.shells.set("one", shell({ ...room, hasPendingApprovals: true }));
+    expect(state.sound).not.toHaveBeenCalled();
+    expect(state.toast).not.toHaveBeenCalled();
+    expect(TestNotification.sent).toHaveLength(0);
+    expect(state.badge).not.toHaveBeenCalled();
+    state.shells.set("two", shell(completed));
+    expect(state.sound).toHaveBeenCalledOnce();
+    if (hasFocus) expect(state.toast).toHaveBeenCalledOnce();
+    else expect(state.badge).toHaveBeenCalledWith(1);
+  },
+);
+
+describe("bot chats", () => {
+  const BOT_CHAT = { id: "bot-chat", title: "Bot Chat @scout" };
+  const needsYou = { ...BOT_CHAT, hasPendingUserInput: true };
+
+  it("opens the bot's chat on /bots from a desktop notification", async () => {
+    await using app = setup();
+    state.shells.set("one", shell(BOT_CHAT));
+    app.start();
+    state.shells.set("one", shell(needsYou));
+    const notification = TestNotification.sent[0]!;
+    expect(notification.title).toBe("@scout needs you");
+    notification.dispatchEvent(new Event("click"));
+    expect(state.navigate).toHaveBeenCalledWith({
+      to: "/bots/$environmentId/$projectId",
+      params: { environmentId: EnvironmentId.make("one"), projectId: "project" },
+    });
+  });
+
+  it("opens the bot's chat from the toast button", async () => {
+    await using app = setup();
+    state.inApp = true;
+    focused = true;
+    state.shells.set("one", shell(BOT_CHAT));
+    app.start();
+    state.shells.set("one", shell(needsYou));
+    expect(state.toast).toHaveBeenCalledOnce();
+    const toast = state.toast.mock.calls[0]![0] as {
+      actionProps: { children: string; onClick: () => void };
+    };
+    expect(toast.actionProps.children).toBe("Open chat");
+    toast.actionProps.onClick();
+    expect(state.navigate).toHaveBeenCalledWith({
+      to: "/bots/$environmentId/$projectId",
+      params: { environmentId: EnvironmentId.make("one"), projectId: "project" },
+    });
+  });
+
+  it("shows no toast for the bot chat open on /bots, but does for another", async () => {
+    await using app = setup();
+    state.inApp = true;
+    focused = true;
+    const OTHER = { id: "other-chat", title: "Bot Chat @ledger" };
+    state.shells.set("one", shell(BOT_CHAT, OTHER));
+    app.start();
+    app.openBotChat("one", "project", BOT_CHAT.id);
+    state.shells.set("one", shell(needsYou, OTHER));
+    expect(state.toast).not.toHaveBeenCalled();
+
+    state.shells.set("one", shell(needsYou, { ...OTHER, hasPendingUserInput: true }));
+    expect(state.toast).toHaveBeenCalledOnce();
+    expect(state.toast.mock.calls[0]![0]).toMatchObject({ title: "@ledger needs you" });
+  });
 });

@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
@@ -69,11 +70,13 @@ interface SettingsScopeMenuProps {
   readonly onChange: (next: SettingsScopeSearch) => void;
 }
 
-export function SettingsScopeSentence() {
+export function SettingsScopeSentence({ embedded = false }: { embedded?: boolean } = {}) {
+  const gt = useGT();
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  if (scope.foldScope && environments.length < 2) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,
@@ -87,62 +90,70 @@ export function SettingsScopeSentence() {
   const environment = <EnvironmentScopeMenu {...props} />;
   const checkout = <CheckoutScopeMenu {...props} />;
   const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
-  return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-      {onEnvironment && hasCheckouts ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">on</span>
-            <Var>{environment}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">in</span>
-            <Var>{checkout}</Var>
-          </span>
-        </T>
-      ) : onEnvironment ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">on</span>
-            <Var>{environment}</Var>
-          </span>
-        </T>
-      ) : hasCheckouts ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">across</span>
-            <Var>{environment}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">in</span>
-            <Var>{checkout}</Var>
-          </span>
-        </T>
-      ) : (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">across</span>
-            <Var>{environment}</Var>
-          </span>
-        </T>
-      )}
-    </p>
+  const sentence =
+    pathname === "/settings" ? (
+      environment
+    ) : (
+      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
+        {onEnvironment && hasCheckouts ? (
+          <T context="settings scope sentence; each variable is a menu">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">Applying settings for</span>
+              <Var>{project}</Var>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">on</span>
+              <Var>{environment}</Var>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">in</span>
+              <Var>{checkout}</Var>
+            </span>
+          </T>
+        ) : onEnvironment ? (
+          <T context="settings scope sentence; each variable is a menu">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">Applying settings for</span>
+              <Var>{project}</Var>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">on</span>
+              <Var>{environment}</Var>
+            </span>
+          </T>
+        ) : hasCheckouts ? (
+          <T context="settings scope sentence; each variable is a menu">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">Applying settings for</span>
+              <Var>{project}</Var>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">across</span>
+              <Var>{environment}</Var>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">in</span>
+              <Var>{checkout}</Var>
+            </span>
+          </T>
+        ) : (
+          <T context="settings scope sentence; each variable is a menu">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">Applying settings for</span>
+              <Var>{project}</Var>
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0">across</span>
+              <Var>{environment}</Var>
+            </span>
+          </T>
+        )}
+      </p>
+    );
+  return scope.foldScope && !embedded ? (
+    <SettingsDisclosure label={gt`Device and folder`}>{sentence}</SettingsDisclosure>
+  ) : (
+    sentence
   );
 }
 

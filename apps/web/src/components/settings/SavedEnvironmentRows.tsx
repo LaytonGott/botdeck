@@ -1,3 +1,4 @@
+import { brandOptional, brandText } from "~/bots/branding/brandText";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
@@ -100,7 +101,7 @@ export function savedBackendStatus(
   if (!environment.entry.enabled && environment.connection.phase !== "unsupported")
     return { text: resolve(msg({ context: "environment switched off" })`Off`), tone: "muted" };
   const { connection } = environment;
-  const error = connectionErrorText(connection, resolve);
+  const error = brandOptional(connectionErrorText(connection, resolve));
   switch (connection.phase) {
     case "connected":
       return { text: resolve(msg("Connected")), tone: "muted" };
@@ -257,18 +258,20 @@ export function SavedBackendListRow({
     versionMismatch !== null &&
     (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
 
-  const statusTooltip = `${
-    unsupported
-      ? (connectionErrorText(environment.connection, messages) ??
-        connectionStatusText(environment.connection, messages))
-      : enabled
-        ? connectionStatusText(environment.connection, messages)
-        : gt`Switched off`
-  }${
-    versionMismatch
-      ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
-      : ""
-  }`;
+  const statusTooltip = brandText(
+    `${
+      unsupported
+        ? (connectionErrorText(environment.connection, messages) ??
+          connectionStatusText(environment.connection, messages))
+        : enabled
+          ? connectionStatusText(environment.connection, messages)
+          : gt`Switched off`
+    }${
+      versionMismatch
+        ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
+        : ""
+    }`,
+  );
 
   return (
     <EnvironmentRow
@@ -831,7 +834,7 @@ function ConfiguredCloudLinkRow({
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
-          description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
+          description={gt`Run \`t3 connect link\` on the host, then restart BotDeck there.`}
         />
       )}
       {signedOut && showSwitch ? null : (

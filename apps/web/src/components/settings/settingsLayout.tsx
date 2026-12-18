@@ -12,7 +12,13 @@ import {
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -33,6 +39,7 @@ import {
   scopedSettingsSource,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
+import { isBotDeckHiddenSetting } from "./settingsSearch";
 import {
   SettingInheritance,
   type SettingInheritanceState,
@@ -79,6 +86,16 @@ function SettingsSearchTargetProvider({
 let pendingTargetScroll: AbortController | undefined;
 
 function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): void {
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+    if (parent.hasAttribute("data-settings-disclosure")) {
+      parent
+        .querySelector<HTMLElement>(
+          ':scope > [data-slot="collapsible-trigger"][aria-expanded="false"]',
+        )
+        ?.click();
+    }
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
   pendingTargetScroll?.abort();
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const markedScrollTarget =
@@ -211,7 +228,14 @@ export function PolicyTooltip({ children }: { readonly children: string }) {
   );
 }
 
-export function SettingsSection({
+/** A section; BotDeck leaves out the ones that only apply to Code mode. */
+export function SettingsSection(props: ComponentProps<typeof VisibleSettingsSection>) {
+  return props.id !== undefined && isBotDeckHiddenSetting(props.id) ? null : (
+    <VisibleSettingsSection {...props} />
+  );
+}
+
+function VisibleSettingsSection({
   title,
   hideTitle = false,
   icon,
@@ -240,7 +264,10 @@ export function SettingsSection({
       className={cn(!hideTitle && "space-y-2.5", className)}
     >
       {hideTitle ? (
-        <h2 className="sr-only">{title}</h2>
+        <>
+          <h2 className="sr-only">{title}</h2>
+          {headerAction && <div className="flex justify-end px-4">{headerAction}</div>}
+        </>
       ) : (
         <div
           data-settings-scroll-target
@@ -311,7 +338,14 @@ function projectOverrides(
   });
 }
 
-export function SettingsRow({
+/** A row; BotDeck leaves out the ones that only apply to Code mode. */
+export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
+  return props.id !== undefined && isBotDeckHiddenSetting(props.id) ? null : (
+    <VisibleSettingsRow {...props} />
+  );
+}
+
+function VisibleSettingsRow({
   title,
   description,
   status,
@@ -527,7 +561,7 @@ export function SettingsRow({
       tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
       className={cn(
-        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+        "group/settings-row @container/settings-row rounded-xl px-4 sm:px-5 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
         children ? "pt-3 pb-1" : "py-3",
         className,
       )}
@@ -535,7 +569,9 @@ export function SettingsRow({
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="text-sm font-medium text-foreground">{title}</h3>
+            <h3 className="text-(length:--bots-text-body,0.9375rem) font-medium text-foreground">
+              {title}
+            </h3>
             {renderedInheritance ? (
               <span
                 className={cn(
@@ -619,6 +655,8 @@ export function SettingResetButton({
   );
 }
 
+export const EmbeddedSettingsPage = createContext(false);
+
 export function SettingsPageContainer({
   children,
   className,
@@ -631,6 +669,7 @@ export function SettingsPageContainer({
   searchTargetFallbacks?: Readonly<Record<string, string | undefined>>;
 }) {
   const navigate = useNavigate();
+  const embedded = useContext(EmbeddedSettingsPage);
   const hash = useLocation({ select: (location) => location.hash });
   const highlightTarget = useLocation({
     select: (location) => location.state.settingsTargetHighlight !== false,
@@ -652,15 +691,22 @@ export function SettingsPageContainer({
       highlightTarget={highlightTarget}
       onTargetHandled={clearTargetHash}
     >
-      <div
-        className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
-        data-settings-page-scroll
-      >
-        <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
-          <SettingsScopeSentence />
+      {embedded ? (
+        <div className={cn("space-y-4", className)}>
           {children}
-        </WorkspacePageContainer>
-      </div>
+          <SettingsScopeSentence embedded />
+        </div>
+      ) : (
+        <div
+          className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
+          data-settings-page-scroll
+        >
+          <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
+            {children}
+            <SettingsScopeSentence />
+          </WorkspacePageContainer>
+        </div>
+      )}
     </SettingsSearchTargetProvider>
   );
 }

@@ -145,6 +145,7 @@ import {
   resolveMessageDispatch,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
+import { botTitle, isBotHome, underPressure } from "./BotMemory.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
@@ -835,7 +836,7 @@ const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
-  "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
+  "BotDeck could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
 
 function withoutPreparationResult(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
@@ -8985,6 +8986,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isProviderSwitch &&
       activeProviderThread.nativeThreadRef !== null &&
       providerSwitchPlan?.transition.type === "restart_and_resume";
+    // Rotate only a settled bot conversation. This is not /clear: the old
+    // messages remain searchable, and the handoff is committed with the run.
+    const botCheckpoint =
+      !freshContext &&
+      !isProviderSwitch &&
+      !activeRun &&
+      dispatchMode.type === "start_immediately" &&
+      !projection.thread.worktreePath &&
+      activeProviderThread &&
+      latestRun?.status === "completed" &&
+      latestRun.providerThreadId === activeProviderThread.id &&
+      botTitle(projection.thread.title) &&
+      underPressure(providerTurnForRun(projection, latestRun)?.tokenUsage) &&
+      !activeProviderThread.goal &&
+      !activeProviderThread.pendingBackgroundTasks?.length &&
+      !command.scheduledTaskId &&
+      !command.senderThreadId &&
+      !continuedRunId &&
+      !delegatedCompletion &&
+      !notification &&
+      !command.sourcePlanRef &&
+      !goalCommand &&
+      !command.text.trimStart().startsWith("/") &&
+      !projection.subagents.length &&
+      !projection.contextTransfers.length &&
+      !projection.runtimeRequests.some((request) => request.status === "pending") &&
+      !projection.runs.some((item) => item.status === "queued") &&
+      projection.thread.historyOrigin !== "v1_import"
+        ? yield* Effect.gen(function* () {
+            const project = yield* projects.get(projection.thread.projectId);
+            if (
+              Option.isNone(project) ||
+              !(yield* isBotHome(
+                fileSystem,
+                path,
+                project.value.workspaceRoot,
+                projection.thread.title,
+              ))
+            )
+              return "";
+            const owner = projection.providerSessions.find(
+              (session) => session.id === activeProviderThread.providerSessionId,
+            );
+            if (!owner || (yield* sessionHasBackgroundWork(owner, projection.providerThreads)))
+              return "";
+            return yield* projectionStore.getBotMemory({
+              threadId: command.threadId,
+              projectId: projection.thread.projectId,
+              before: ordinal,
+              boundary: contextBoundary,
+              prompt: command.text,
+              checkpoint: true,
+            });
+          }).pipe(Effect.orElseSucceed(() => ""))
+        : "";
     const releasableSessions = uniqueSessions([
       ...projection.providerSessions.filter(
         (session) =>
@@ -8992,7 +9048,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.status !== "stopped" &&
           session.status !== "error",
       ),
-      ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
+      ...(freshContext || botCheckpoint
+        ? sessionsReleasedByFreshContext(projection, activeProviderThread)
+        : []),
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
@@ -9019,7 +9077,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       pendingMergeBackTransfer === undefined &&
       (!isProviderSwitch || freshContext)
     ) {
-      const reusableProviderThread = freshContext ? undefined : activeProviderThread;
+      const reusableProviderThread =
+        freshContext || botCheckpoint ? undefined : activeProviderThread;
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -9063,6 +9122,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             })
             .pipe(mapDispatchError(command))
         : null;
+      let openingHandoff: OrchestrationV2ContextHandoff | null = legacyImportHandoff;
+      if (botCheckpoint && activeProviderThread && latestRun) {
+        const prepared = yield* contextHandoffService
+          .prepareProviderHandoff({
+            threadId: command.threadId,
+            targetRunId: runId,
+            transferId: null,
+            fromProviderThreadIds: [activeProviderThread.id],
+            toProviderThreadId: providerThreadId,
+            fromProviderInstanceId: activeProviderThread.providerInstanceId,
+            toProviderInstanceId: modelSelection.instanceId,
+            coveredRunOrdinals: {
+              from: Math.max(contextBoundary, activeProviderThread.firstRunOrdinal ?? 1),
+              to: latestRun.ordinal,
+            },
+            strategy: "full_thread_summary",
+            items: [],
+            createdAt: now,
+          })
+          .pipe(mapDispatchError(command));
+        // Summary-only delivery uses the existing durable inline/retry path.
+        const { history: _history, ...envelope } = prepared;
+        openingHandoff = { ...envelope, summaryText: botCheckpoint };
+      }
       const providerThread: OrchestrationV2ProviderThread =
         reusableProviderThread === undefined
           ? {
@@ -9077,7 +9160,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               status: "not_loaded",
               firstRunOrdinal: ordinal,
               lastRunOrdinal: ordinal,
-              handoffIds: legacyImportHandoff === null ? [] : [legacyImportHandoff.id],
+              handoffIds: openingHandoff === null ? [] : [openingHandoff.id],
               forkedFrom: null,
               createdAt: now,
               updatedAt: now,
@@ -9088,7 +9171,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               lastRunOrdinal: ordinal,
               handoffIds: appendContextHandoffId(
                 reusableProviderThread.handoffIds,
-                legacyImportHandoff?.id ?? null,
+                openingHandoff?.id ?? null,
               ),
               updatedAt: now,
             };
@@ -9133,7 +9216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: null,
         completedAt: null,
         checkpointId: null,
-        contextHandoffId: legacyImportHandoff?.id ?? null,
+        contextHandoffId: openingHandoff?.id ?? null,
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
@@ -9271,14 +9354,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: providerThread,
       });
-      if (legacyImportHandoff !== null) {
+      if (openingHandoff !== null) {
         yield* emitEvent({
           type: "context-handoff.updated",
           threadId: command.threadId,
           runId,
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
-          payload: legacyImportHandoff,
+          payload: openingHandoff,
         });
       }
       yield* emitEvent({

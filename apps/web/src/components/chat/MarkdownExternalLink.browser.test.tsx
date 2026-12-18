@@ -52,3 +52,29 @@ it.each(["plain", "formatted"] as const)(
     });
   },
 );
+
+it("reuses a loaded favicon on remount and falls back to a globe on failure", async () => {
+  // Keep the lazy image outside the loading threshold so the network cannot race the events.
+  const link = (key: string) => (
+    <div key={key} className="absolute top-[100000px]">
+      <MarkdownExternalLinkContent host="pending.example.org" plainText="Docs">
+        Docs
+      </MarkdownExternalLinkContent>
+    </div>
+  );
+  await using screen = await render(link("first"));
+  const favicon = screen.container.querySelector("img")!;
+  expect(favicon.complete).toBe(false);
+  expect(screen.container.querySelector("svg")).toBeVisible();
+  favicon.dispatchEvent(new Event("load"));
+  await vi.waitFor(() => expect(screen.container.querySelector("svg")).toBeNull());
+  await screen.rerender(link("second"));
+  const remounted = screen.container.querySelector("img")!;
+  expect(remounted).not.toBe(favicon);
+  expect(remounted.complete).toBe(false);
+  expect(screen.container.querySelector("svg")).toBeNull();
+  expect(remounted).not.toHaveClass("opacity-0");
+  remounted.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(screen.container.querySelector("svg")).toBeVisible());
+  expect(screen.container.querySelector("img")).toBeNull();
+});

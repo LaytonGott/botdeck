@@ -84,7 +84,7 @@ function ArchivedThreadChunk(props: {
   );
 }
 
-export function ArchivedThreadsPanel() {
+export function ArchivedThreadsPanel({ hideTitle = false }: { hideTitle?: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -318,6 +318,7 @@ export function ArchivedThreadsPanel() {
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
+          hideTitle={hideTitle}
         >
           <SettingsRow
             title={
@@ -328,16 +329,16 @@ export function ArchivedThreadsPanel() {
                   <ArchiveIcon className="size-3.5 text-muted-foreground" />
                 )}
                 {isLoadingArchive
-                  ? gt`Loading archived threads`
+                  ? gt`Loading archived chats`
                   : archiveError
-                    ? gt`Could not load archived threads`
-                    : gt`No archived threads`}
+                    ? gt`Could not load archived chats`
+                    : gt`No archived chats`}
               </span>
             }
             description={
               isLoadingArchive
-                ? gt`Checking connected environments.`
-                : (archiveError ?? gt`Archived threads will appear here.`)
+                ? gt`Looking for archived chats.`
+                : (archiveError ?? gt`Archived chats will appear here.`)
             }
           />
         </SettingsSection>

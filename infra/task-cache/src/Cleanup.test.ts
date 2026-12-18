@@ -44,7 +44,11 @@ it.effect("cleans three full disjoint batches within the D1 invocation budget", 
         const statement = {
           bind: (...values: NodeSqlite.SQLInputValue[]) => {
             args = values.map((value) =>
-              value instanceof ArrayBuffer ? new Uint8Array(value) : value,
+              value instanceof ArrayBuffer
+                ? value.byteLength === 0
+                  ? new Uint8Array([0]).subarray(1)
+                  : new Uint8Array(value)
+                : value,
             );
             return statement;
           },

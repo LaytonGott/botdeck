@@ -70,6 +70,21 @@ describe("chat route commands", () => {
     expect(pressEscape().defaultPrevented).toBe(false);
   });
 
+  it("leaves Mod+N alone on /bots, so it opens no Code thread", () => {
+    const { router } = routerAt([...CHAT, { routeId: "/_chat/bots", pathname: "/bots" }]);
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const unclaimed = vi.fn();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented) unclaimed();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    stack.defer(() => window.removeEventListener("keydown", onKeyDown));
+
+    expect(pressMod("n").defaultPrevented).toBe(false);
+    expect(unclaimed).toHaveBeenCalledOnce();
+  });
+
   it("stays out of the way off the chat route and under modal pages", () => {
     const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/pair" }]);
     using stack = new DisposableStack();

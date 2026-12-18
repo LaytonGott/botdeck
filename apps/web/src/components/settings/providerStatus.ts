@@ -1,3 +1,4 @@
+import { brandOptional } from "~/bots/branding/brandText";
 import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
@@ -68,18 +69,19 @@ export function getProviderSummary(
       ),
     };
   }
+  const message = brandOptional(provider.message);
   if (!provider.enabled || provider.status === "disabled") {
     return {
       headline: resolve(msg({ context: "provider status" })`Disabled`),
       detail:
-        provider.message ??
-        resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
+        message ??
+        resolve(msg("This provider is installed but disabled for new sessions in BotDeck.")),
     };
   }
   if (!provider.installed) {
     return {
       headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
-      detail: provider.message ?? resolve(msg("CLI not detected on PATH.")),
+      detail: message ?? resolve(msg("CLI not detected on PATH.")),
     };
   }
   if (provider.auth.status === "unauthenticated") {
@@ -88,27 +90,27 @@ export function getProviderSummary(
       headline: authLabel
         ? resolve(msg`Not authenticated · ${{ method: authLabel }}`)
         : resolve(msg("Not authenticated")),
-      detail: provider.message ?? null,
+      detail: message ?? null,
     };
   }
   if (isAntigravitySignInUnchecked(provider)) {
     return {
       headline: resolve(msg("Installed · Sign-in not checked")),
-      detail: provider.message ?? null,
+      detail: message ?? null,
     };
   }
   if (provider.status === "warning") {
     return {
       headline: resolve(msg("Needs attention")),
       detail:
-        provider.message ??
+        message ??
         resolve(msg("The provider is installed, but the server could not fully verify it.")),
     };
   }
   if (provider.status === "error") {
     return {
       headline: resolve(msg({ context: "provider status" })`Unavailable`),
-      detail: provider.message ?? resolve(msg("The provider failed its startup checks.")),
+      detail: message ?? resolve(msg("The provider failed its startup checks.")),
     };
   }
   if (provider.auth.status === "authenticated") {
@@ -117,12 +119,12 @@ export function getProviderSummary(
       headline: authLabel
         ? resolve(msg`Authenticated · ${{ method: authLabel }}`)
         : resolve(msg("Authenticated")),
-      detail: provider.message ?? null,
+      detail: message ?? null,
     };
   }
   return {
     headline: resolve(msg({ context: "provider status" })`Available`),
-    detail: provider.message ?? null,
+    detail: message ?? null,
   };
 }
 
@@ -171,7 +173,7 @@ export function getProviderVersionAdvisoryPresentation(
     return {
       title: resolve(COMPATIBILITY_TITLES[compatibility.status]),
       detail:
-        compatibility.message ??
+        brandOptional(compatibility.message) ??
         (recommendation
           ? resolve(msg`Use ${{ version: recommendation }} for full support.`)
           : resolve(msg("Update for full support."))),
@@ -198,7 +200,7 @@ export function getProviderVersionAdvisoryPresentation(
   return {
     title: resolve(msg("Update available")),
     detail:
-      advisory.message ??
+      brandOptional(advisory.message) ??
       (versionLabel
         ? resolve(msg`Update available: install ${{ version: versionLabel }}.`)
         : resolve(msg("Update available: install the latest provider version."))),

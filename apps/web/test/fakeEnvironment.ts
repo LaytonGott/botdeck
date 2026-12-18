@@ -231,6 +231,8 @@ function run(
 }
 
 export interface FakeThread {
+  readonly projectId?: ProjectId;
+  readonly latestUserMessageAt?: DateTime.Utc;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
@@ -325,7 +327,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -351,7 +353,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    latestUserMessageAt: thread.latestUserMessageAt ?? AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -752,6 +754,29 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
+}
+
+export function addFakeThread(thread: FakeThread) {
+  if (!shellSubscriber) throw new Error("No live shell subscription");
+  threads = [...threads, thread];
+  Queue.offerUnsafe(shellSubscriber, {
+    kind: "thread.updated",
+    thread: shellOf(thread),
+    sequence: ++sequence,
+    location: "active",
+  });
+  return { threadId: thread.id, projection: projectionOf(thread), resumed: false, sequence };
+}
+
+export function removeFakeThread(threadId: ThreadId) {
+  if (!shellSubscriber) throw new Error("No live shell subscription");
+  threads = threads.filter((thread) => thread.id !== threadId);
+  Queue.offerUnsafe(shellSubscriber, {
+    kind: "thread.removed",
+    threadId,
+    sequence: ++sequence,
+    location: "active",
+  });
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */

@@ -18,6 +18,8 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
+  | "/settings"
+  | "/settings/storage"
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
@@ -97,19 +99,21 @@ export interface SettingsSearchAvailability {
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+  "/settings": msg("General"),
+  "/settings/storage": msg("Advanced"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
-  "/settings/general": msg("General"),
+  "/settings/general": msg("Notifications"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
-  "/settings/providers": msg("Providers"),
+  "/settings/providers": msg("Accounts"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
-  "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/scheduled-tasks": msg("Routines"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -119,7 +123,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
-  "/settings/archived": msg("Archive"),
+  "/settings/archived": msg("Archived chats"),
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
@@ -135,6 +139,58 @@ type SettingsNavGroup = {
   readonly paths: ReadonlyArray<SettingsPath>;
 };
 
+// BotDeck is Bots only. These pages and rows only steer Code mode (projects, diffs, pull
+// requests, worktrees, the thread sidebar, SnapShots into Code drafts), so the nav, search
+// and the pages themselves leave them out. Their routes stay for old links.
+const BOTDECK_HIDDEN_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set([
+  "/settings/browser",
+  "/settings/threads",
+  "/settings/devices",
+  "/settings/projects",
+  "/settings/source-control",
+  "/settings/worktrees",
+  "/settings/diffs",
+  "/settings/snap-shot",
+]);
+// Section and row anchors on the pages BotDeck keeps.
+const BOTDECK_HIDDEN_SETTINGS_IDS: ReadonlySet<string> = new Set([
+  "git-fetch-interval",
+  "appearance-interface",
+  "simlock-hosts",
+  "worktree-fast-checkout",
+  "pull-request-routing",
+  "side-threads",
+  "side-thread-open-target",
+  "new-projects",
+  "add-project-starts-in",
+  "ghq-clone-layout",
+  "snooze",
+  "snooze-options",
+  "snooze-limited-threads",
+  "auto-settle",
+  "auto-settle-inactive-threads",
+  "auto-settle-merged-threads",
+  "keep-threads-with-pull-requests",
+  "days-before-auto-settle",
+  "browser-auto-show-floating-preview",
+  "boring-sidebar",
+  "boring-sidebar-multiline",
+  "guest-links",
+  "workflows-beta",
+  "workflow-skipped-runs",
+  "prompt-suggestions-beta",
+  "project-grouping",
+  "project-order",
+  "working-shelf",
+  "sidebar-row-layout",
+  "unpin-confirmation",
+]);
+
+/** A settings section or row that only applies to Code mode, which BotDeck does not show. */
+export function isBotDeckHiddenSetting(id: string): boolean {
+  return BOTDECK_HIDDEN_SETTINGS_IDS.has(id);
+}
+
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
@@ -144,10 +200,8 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/general",
       "/settings/appearance",
       "/settings/chat",
-      "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
-      "/settings/snap-shot",
     ],
   },
   {
@@ -159,10 +213,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/devices",
       "/settings/scheduled-tasks",
     ],
-  },
-  {
-    heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
   },
   {
     heading: msg("Connections"),
@@ -251,6 +301,11 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  { id: "bots-folder", title: msg("Bots folder"), to: "/settings" },
+  { id: "bot-chat", title: msg("Chat"), to: "/settings/chat" },
+  { id: "bot-voice", title: msg("Voice"), to: "/settings/voice" },
+  { id: "bot-about", title: msg("About"), to: "/settings/about" },
+  { id: "advanced", title: msg("Advanced"), to: "/settings/storage" },
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -320,7 +375,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "default-model",
     title: msg("Default model"),
-    to: "/settings/threads",
+    to: "/settings",
     scope: "project-defaults",
     searchTerms: [msg("new thread project provider reasoning effort")],
   },
@@ -775,7 +830,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "thread-notifications",
-    title: msg("Thread notifications"),
+    title: msg("Bot notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
@@ -788,7 +843,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "language",
     title: msg("Language"),
-    to: "/settings/general",
+    to: "/settings/appearance",
     searchTerms: [
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
@@ -798,7 +853,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "time-format",
     title: msg("Time format"),
-    to: "/settings/general",
+    to: "/settings/chat",
     searchTerms: [msg("timestamp clock locale system browser os 12 hour 24 hour")],
   },
   {
@@ -1110,7 +1165,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "providers",
-    title: msg("Providers"),
+    title: msg("Accounts"),
     to: "/settings/providers",
     searchTerms: [
       msg("ChatGPT account"),
@@ -1153,7 +1208,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "scheduled-tasks",
-    title: msg("Scheduled tasks"),
+    title: msg("Routines"),
     to: "/settings/scheduled-tasks",
   },
   {
@@ -1255,7 +1310,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T3 Code"),
+    title: msg("Open pull requests in BotDeck"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
@@ -1556,7 +1611,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "archive",
-    title: msg("Archived threads"),
+    title: msg("Archived chats"),
     to: "/settings/archived",
     searchTerms: [msg("restore reopen deleted history projects")],
   },
@@ -1567,6 +1622,8 @@ export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
+  "/settings": null,
+  "/settings/storage": null,
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,
@@ -1708,11 +1765,36 @@ export function useSearchableSetting() {
   };
 }
 
+const GENERAL_BOT_SETTINGS = new Set([
+  "bot-chat",
+  "time-format",
+  "language",
+  "in-app-notifications",
+  "thread-notifications",
+]);
+
+const BOT_SETTINGS_SEARCH_ITEMS = (SETTINGS_SEARCH_ITEMS as readonly SettingsSearchItem[])
+  .filter(
+    (item) =>
+      !BOTDECK_HIDDEN_SETTINGS_PATHS.has(item.to) &&
+      (item.to !== "/settings/chat" || item.id === "time-format" || item.id === "bot-chat") &&
+      (item.to !== "/settings/general" ||
+        ["in-app-notifications", "thread-notifications"].includes(item.id)) &&
+      (item.to !== "/settings/appearance" ||
+        ["theme", "color-scheme", "interface-font", "language"].includes(item.id)) &&
+      // Each bot picks its own model and effort in its drawer; Settings has no default model.
+      item.id !== "default-model" &&
+      !isBotDeckHiddenSetting(item.id),
+  )
+  .map((item): SettingsSearchItem => {
+    if (item.id === "archive")
+      return { ...item, to: "/settings", targetId: "manage-archived-chats" };
+    return GENERAL_BOT_SETTINGS.has(item.id) ? { ...item, to: "/settings" } : item;
+  });
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
-  const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
-  return items.filter(
+  return BOT_SETTINGS_SEARCH_ITEMS.filter(
     (item) =>
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
@@ -1755,7 +1837,7 @@ function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray
 
 export function searchSettings(
   query: string,
-  items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
+  items: ReadonlyArray<SettingsSearchItem> = BOT_SETTINGS_SEARCH_ITEMS,
   translate: (message: string | Msg) => string = mFallback,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);

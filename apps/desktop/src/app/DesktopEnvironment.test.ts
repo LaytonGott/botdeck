@@ -68,8 +68,21 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.appUserModelId, "com.botdeck.app.dev");
+      const inherited = { T3CODE_HOME: "/official" };
+      const packaged = yield* makeEnvironment({ isPackaged: true }, inherited);
+      assert.equal(packaged.appUserModelId, "com.botdeck.app");
+      assert.equal(packaged.baseDir, "/Users/alice/.botdeck");
+      assert.equal((yield* makeEnvironment({}, inherited)).baseDir, "/official");
+      for (const isPackaged of [true, false]) {
+        const custom = yield* makeEnvironment(
+          { isPackaged },
+          { ...inherited, BOTDECK_HOME: "/custom" },
+        );
+        assert.equal(custom.baseDir, "/custom");
+      }
+      assert.equal(development.stateDir, "/Users/alice/.botdeck/dev");
+      assert.equal(production.stateDir, "/Users/alice/.botdeck/userdata");
     }),
   );
 });

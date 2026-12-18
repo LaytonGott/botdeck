@@ -137,11 +137,32 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+// The legacy Code sidebar still owns issue badges. Mount it explicitly for its interaction test.
+const codeSidebarFixture = vi.hoisted(() => ({ enabled: false }));
+vi.mock(import("./AppSidebarLayout"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    AppSidebarLayout: (props) => (
+      <actual.AppSidebarLayout
+        {...props}
+        showSidebar={codeSidebarFixture.enabled || (props.showSidebar ?? true)}
+      />
+    ),
+  };
+});
+
 it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
   using _style = { [Symbol.dispose]: () => style.remove() };
+  codeSidebarFixture.enabled = true;
+  using _sidebar = {
+    [Symbol.dispose]: () => {
+      codeSidebarFixture.enabled = false;
+    },
+  };
   const first = threadWithHistory("issue-first", 1);
   const linked = threadWithHistory("issue-linked", 1);
   const issueRef = {
@@ -887,10 +908,8 @@ it("retains each thread's diff selection when returning from another thread or S
   });
 
   await act(() => useDiffPanelStore.getState().selectTurn(aRef, a.runs[0]!.id));
-  await act(() => router.navigate({ to: "/settings/general" }));
-  await expect
-    .element(page.getByRole("heading", { name: "Time format", exact: true }))
-    .toBeVisible();
+  await act(() => router.navigate({ to: "/settings/chat" }));
+  await expect.element(page.getByRole("region", { name: "Chat", exact: true })).toBeVisible();
   await act(() =>
     router.navigate({
       to: "/$environmentId/$threadId",
@@ -1444,17 +1463,23 @@ it("opening Settings without a page event closes the composer model picker and p
 
   // The desktop menu's open-settings accelerator navigates with no key or pointer event in the page.
   await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+  await act(() => router.navigate({ to: "/settings/providers" }));
+  await expect.element(page.getByRole("region", { name: "Accounts", exact: true })).toBeVisible();
   await expect.element(search).not.toBeInTheDocument();
 
   await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
   await page.getByRole("button", { name: /^Permissions: / }).click();
-  // The modal Settings dialog aria-hides everything outside it, so match text, not role.
   const permissions = page.getByText("Allow commands and edits without prompts.").last();
   await expect.element(permissions).toBeVisible();
   await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
   await expect.element(permissions).not.toBeInTheDocument();
+  await act(() => router.navigate({ to: "/bots" }));
+  await act(() => router.navigate({ to: "/settings" }));
+  await page.getByRole("button", { name: "Back to Bots" }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/bots");
 });
 
 it("a new thread on a branch with changes opens them from thread details", async () => {

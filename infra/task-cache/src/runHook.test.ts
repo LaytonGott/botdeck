@@ -5,6 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { expect, it, vi } from "vite-plus/test";
 import startRunHook from "./runHook.ts";
 
@@ -43,6 +44,7 @@ it("sends telemetry from a detached flusher that the task runner does not wait f
       JSON.stringify({ [endpoint]: { name: "maria", token: "secret" } }),
     );
     vi.stubEnv("HOME", root);
+    vi.stubEnv("USERPROFILE", root);
     vi.stubEnv("GITHUB_ACTIONS", undefined);
     vi.stubEnv("T3_TASK_CACHE_TELEMETRY", undefined);
     vi.stubEnv("VITE_CACHE_PATH", undefined);
@@ -167,7 +169,7 @@ it("installs without masking .profile and configures CI through bash", async () 
   const run = (args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string>((resolve, reject) => {
       const child = NodeChildProcess.spawn(args[0]!, args.slice(1), {
-        env: { ...process.env, ...env, HOME: home, NODE_OPTIONS: "" },
+        env: { ...process.env, ...env, HOME: home, USERPROFILE: home, NODE_OPTIONS: "" },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let output = "";
@@ -206,28 +208,36 @@ it("installs without masking .profile and configures CI through bash", async () 
     expect(await NodeFSP.readFile(NodePath.join(home, ".profile"), "utf8")).toContain(
       "EXISTING_PROFILE=preserved",
     );
-    const githubEnv = NodePath.join(home, "github-env");
-    await run([process.execPath, NodePath.join(import.meta.dirname, "../scripts/install-ci.ts")], {
-      T3_TASK_CACHE_READ_TOKEN: "read-only-fixture-token-01234567890123456789",
-      GITHUB_REPOSITORY: "pingdotgg/t3code",
-      GITHUB_ACTIONS: "true",
-      GITHUB_ENV: githubEnv,
-      RUNNER_TEMP: home,
-    });
-    const values = await NodeFSP.readFile(githubEnv, "utf8");
-    expect(values).not.toContain("\nNODE_OPTIONS=");
-    const bashEnv = values
-      .split("\n")
-      .find((line) => line.startsWith("BASH_ENV="))
-      ?.slice(9);
-    const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], { BASH_ENV: bashEnv });
-    expect(output).toContain("--import=file:");
-    expect(output).toContain("/infra/task-cache/src/preload.mjs");
-    await NodeFSP.rm(NodePath.join(home, ".local/share/t3-task-cache/preload.mjs"));
-    const missing = await run(["bash", "-c", `node -e 'console.log("missing preload is safe")'`], {
-      BASH_ENV: NodePath.join(home, ".config/t3-task-cache/env"),
-    });
-    expect(missing).toContain("missing preload is safe");
+    if (NodePath.sep !== "\\") {
+      const githubEnv = NodePath.join(home, "github-env");
+      await run(
+        [process.execPath, NodePath.join(import.meta.dirname, "../scripts/install-ci.ts")],
+        {
+          T3_TASK_CACHE_READ_TOKEN: "read-only-fixture-token-01234567890123456789",
+          GITHUB_REPOSITORY: "pingdotgg/t3code",
+          GITHUB_ACTIONS: "true",
+          GITHUB_ENV: githubEnv,
+          RUNNER_TEMP: home,
+        },
+      );
+      const values = await NodeFSP.readFile(githubEnv, "utf8");
+      expect(values).not.toContain("\nNODE_OPTIONS=");
+      const bashEnv = values
+        .split("\n")
+        .find((line) => line.startsWith("BASH_ENV="))
+        ?.slice(9);
+      const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], {
+        BASH_ENV: bashEnv,
+      });
+      expect(output).toContain("--import=file:");
+      expect(output).toContain("/infra/task-cache/src/preload.mjs");
+      await NodeFSP.rm(NodePath.join(home, ".local/share/t3-task-cache/preload.mjs"));
+      const missing = await run(
+        ["bash", "-c", `node -e 'console.log("missing preload is safe")'`],
+        { BASH_ENV: NodePath.join(home, ".config/t3-task-cache/env") },
+      );
+      expect(missing).toContain("missing preload is safe");
+    }
 
     await NodeFSP.writeFile(
       NodePath.join(home, ".bash_profile"),
@@ -255,7 +265,7 @@ it("installs without masking .profile and configures CI through bash", async () 
       [
         process.execPath,
         "--import",
-        NodePath.join(home, ".local/share/t3-task-cache/preload.mjs"),
+        NodeURL.pathToFileURL(NodePath.join(home, ".local/share/t3-task-cache/preload.mjs")).href,
         "-e",
         'console.log("node survives uninstall")',
       ],

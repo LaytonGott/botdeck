@@ -723,6 +723,50 @@ export function filterCommandPaletteGroups(
       ];
 }
 
+// BotDeck is Bots only: the palette keeps Bots, Settings, Usage, port forwards and the look,
+// and drops every way into Code mode (threads, projects, pull requests, issues, workflows, MCP).
+const BOTDECK_PALETTE_VALUES: ReadonlySet<string> = new Set([
+  "action:bots",
+  "action:settings",
+  "action:usage",
+  "action:port-forwards",
+  "action:change-theme",
+  "action:change-appearance",
+  "action:theme-editor",
+]);
+const BOTDECK_PALETTE_VALUE_PREFIXES = [
+  "action:workspace-focus:",
+  "port-forward:",
+  "theme:",
+  "appearance:",
+  "setting:",
+];
+
+function isBotDeckPaletteItem(value: string): boolean {
+  return (
+    BOTDECK_PALETTE_VALUES.has(value) ||
+    BOTDECK_PALETTE_VALUE_PREFIXES.some((prefix) => value.startsWith(prefix))
+  );
+}
+
+export function botDeckPaletteItems<Item extends CommandPaletteItem>(
+  items: ReadonlyArray<Item>,
+): Item[] {
+  return items.filter((item) => isBotDeckPaletteItem(item.value));
+}
+
+/** The search's sources without threads and projects, which belong to Code mode. */
+export function botDeckPaletteSearch(
+  input: Parameters<typeof filterCommandPaletteGroups>[0],
+): Parameters<typeof filterCommandPaletteGroups>[0] {
+  return {
+    ...input,
+    projectSearchItems: botDeckPaletteItems(input.projectSearchItems),
+    threadSearchItems: botDeckPaletteItems(input.threadSearchItems),
+    threadMessageItems: botDeckPaletteItems(input.threadMessageItems ?? []),
+  };
+}
+
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
 export function buildNestedSearchItems(
   items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
@@ -858,7 +902,7 @@ export function getCommandPaletteInputPlaceholder(
 ): string {
   switch (mode) {
     case "root":
-      return resolve(msg("Search commands, projects, and threads..."));
+      return resolve(msg("Search commands and settings..."));
     case "root-browse":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
     case "submenu":

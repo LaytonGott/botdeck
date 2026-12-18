@@ -36,7 +36,7 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
-import { TypographySection } from "./TypographySettings";
+import { InterfaceFontRow, TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
@@ -93,7 +93,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
-export function AppearanceSettingsPanel() {
+export function AppearanceSettingsPanel({ bots = false }: { bots?: boolean } = {}) {
   const searchableSetting = useSearchableSetting();
   const {
     appearanceMode,
@@ -534,7 +534,13 @@ export function AppearanceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
 
-      <TypographySection />
+      {bots ? (
+        <SettingsSection title={gt`Text`}>
+          <InterfaceFontRow />
+        </SettingsSection>
+      ) : (
+        <TypographySection />
+      )}
     </SettingsPageContainer>
   );
 }

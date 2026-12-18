@@ -1,5 +1,6 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { BOTS_PATH, isBotsPathname } from "../../bots/entry/botsCommand";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
@@ -14,7 +15,9 @@ export function isSidebarUtilityPage(pathname: string) {
     pathname.startsWith("/projects/") ||
     pathname === "/pull-requests" ||
     pathname === "/issues" ||
-    pathname === "/workflows"
+    pathname === "/workflows" ||
+    pathname === "/bots" ||
+    pathname.startsWith("/bots/")
   );
 }
 
@@ -63,15 +66,22 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     }
     if (SHELL_LESS_PATHS.has(pathname)) return;
     appModalEntryKeys = [];
+    appModalReturnThreadTarget = resolveThreadRouteTarget(
+      router.state.matches.at(-1)?.params ?? {},
+    );
+    // BotDeck is Bots only: Settings, Usage and the main app return to the last Bots page,
+    // never to a Code view, so no other page is a return location or a history stop.
+    if (!isBotsPathname(pathname)) {
+      appModalReturnHref = null;
+      appModalReturnHistoryIndex = null;
+      return;
+    }
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
     // Only an entry that is exactly the return location can be stepped back to.
     appModalReturnHistoryIndex =
       href === router.state.location.href ? router.state.location.state.__TSR_index : null;
-    appModalReturnThreadTarget = resolveThreadRouteTarget(
-      router.state.matches.at(-1)?.params ?? {},
-    );
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    mainAppHref = href;
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
@@ -95,7 +105,7 @@ export function getAppModalReturnThreadTarget() {
 
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
-  return () => navigate({ href: mainAppHref ?? "/" });
+  return () => navigate({ href: mainAppHref ?? BOTS_PATH });
 }
 
 /** Leaves Settings or Usage for the page that opened it. */
@@ -103,7 +113,7 @@ export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    const href = appModalReturnHref ?? mainAppHref ?? "/";
+    const href = appModalReturnHref ?? mainAppHref ?? BOTS_PATH;
     const returnIndex = appModalReturnHistoryIndex ?? Number.NaN;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Written as a negated comparison so a missing (NaN) history index also falls back to

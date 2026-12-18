@@ -1,12 +1,17 @@
-import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Navigate,
+  redirect,
+  useLocation,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useState } from "react";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
-import { NoProjectsHero } from "../components/NoProjectsHero";
+import { BOTS_PATH } from "../bots/entry/botsCommand";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
@@ -24,10 +29,10 @@ export const Route = createFileRoute("/welcome")({
 function WelcomeRouteView() {
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
-  const reviewProjects = hash.startsWith("projects:");
-  // Sign-in and project import shortcuts carry the computer they were opened for.
+  // Sign-in shortcuts, and project import links from before BotDeck, carry the computer they
+  // were opened for; both open its agent setup, since BotDeck imports no Code projects.
   const resumeEnvironmentId =
-    hash.startsWith("agents:") || reviewProjects
+    hash.startsWith("agents:") || hash.startsWith("projects:")
       ? Option.getOrUndefined(decodeEnvironmentId(hash.slice(hash.indexOf(":") + 1)))
       : undefined;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -38,30 +43,22 @@ function WelcomeRouteView() {
   const resumeKnown =
     resumeEnvironmentId !== undefined &&
     environments.some((environment) => environment.environmentId === resumeEnvironmentId);
-  // An import shortcut must never silently switch to a different computer.
-  const environmentId =
-    (resumeKnown ? resumeEnvironmentId : undefined) ??
-    (reviewProjects ? null : primaryEnvironmentId);
+  const environmentId = (resumeKnown ? resumeEnvironmentId : undefined) ?? primaryEnvironmentId;
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
-  const openNewThread = useNewThreadHandler();
   if (waitingForCatalog) return null;
-  if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
+  if (!isWelcomeRoute || dismissed) return null;
+  // No computer to set up yet; Bots shows how to connect one.
+  if (environmentId === null) return <Navigate to={BOTS_PATH} replace />;
   return (
     <WelcomePage
       key={environmentId}
       environmentId={environmentId}
-      reviewProjects={reviewProjects}
-      onDone={async (projectRef) => {
+      offerProjectImport={false}
+      onDone={async () => {
         setDismissed(true);
-        if (projectRef !== undefined) {
-          await openNewThread(projectRef, { replace: true }).catch(() =>
-            navigate({ to: "/", replace: true }),
-          );
-          return;
-        }
-        await navigate({ to: "/", replace: true });
+        await navigate({ to: BOTS_PATH, replace: true });
       }}
     />
   );

@@ -20,6 +20,15 @@ import {
   ShieldQuestionIcon,
 } from "lucide-react";
 
+import {
+  botCopyForThread,
+  botHandleFromChatTitle,
+  isRoomThreadTitle,
+  type BotNotificationCopy,
+} from "../bots/attention/botNotification";
+import { BOTS_PATH } from "../bots/entry/botsCommand";
+import { startRoomNotifications } from "../bots/rooms/roomNotification";
+import { readShownBotChat } from "../bots/shownBotChat";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
@@ -51,6 +60,8 @@ interface NotificationState extends ThreadNotificationObservation {
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
+
+const BOT_CHAT_ROUTE_ID = "/_chat/bots/$environmentId/$projectId";
 
 interface WatchedEnvironment {
   unsubscribe: () => void;
@@ -96,11 +107,20 @@ export function startThreadNotifications(
       openToasts.delete(key);
     }
   };
-  const activeThread = () =>
-    (router.state.matches.at(-1)?.params ?? {}) as {
-      environmentId?: EnvironmentId;
-      threadId?: ThreadId;
-    };
+  const activeThread = (): { environmentId?: EnvironmentId; threadId?: ThreadId } => {
+    const match = router.state.matches.at(-1);
+    // A bot's route names its project; the chat it shows is the bot's Bot Chat.
+    if (match?.routeId === BOT_CHAT_ROUTE_ID) return readShownBotChat() ?? {};
+    return (match?.params ?? {}) as { environmentId?: EnvironmentId; threadId?: ThreadId };
+  };
+  // BotDeck is Bots only: a bot's chat opens on its bot, any other thread on the roster.
+  const openThread = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
+    botHandleFromChatTitle(thread.title) === null
+      ? router.navigate({ to: BOTS_PATH })
+      : router.navigate({
+          to: "/bots/$environmentId/$projectId",
+          params: { environmentId, projectId: thread.projectId },
+        });
   const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -134,8 +154,10 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     state: NotificationState,
     kind: ThreadNotificationKind,
+    resolvedCopy?: BotNotificationCopy | null,
   ) => {
     const { thread, status } = state;
+    if (isRoomThreadTitle(thread.title)) return;
     if (
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
@@ -156,7 +178,25 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
+    const copyForDelivery = () => {
+      if (status === "failed" || status === "limited") return null;
+      if (resolvedCopy !== undefined) return resolvedCopy;
+      const copy = botCopyForThread(registry, thread, kind, title);
+      if (!(copy instanceof Promise)) return copy;
+      // Focus, visibility, and the active thread can change during the transcript read.
+      void copy.then((completedCopy) => {
+        const current = watched.get(environmentId)?.previous.get(thread.id);
+        if (
+          current?.settled &&
+          current.thread.archivedAt === null &&
+          current.thread.latestRun?.runId === thread.latestRun?.runId
+        ) {
+          present(environmentId, current, kind, completedCopy);
+        }
+      });
+      return undefined;
+    };
+    if (resolvedCopy === undefined && hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
@@ -167,12 +207,14 @@ export function startThreadNotifications(
       document.hasFocus() &&
       (active.environmentId !== environmentId || active.threadId !== thread.id)
     ) {
+      const botCopy = copyForDelivery();
+      if (botCopy === undefined) return;
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
-        title,
-        description: thread.title,
+        title: botCopy?.title ?? title,
+        description: botCopy?.body ?? thread.title,
         data: {
           hideCopyButton: true,
           leadingIcon:
@@ -189,13 +231,13 @@ export function startThreadNotifications(
             ),
         },
         actionProps: {
-          children: m(msg("Open thread")),
+          children:
+            botHandleFromChatTitle(thread.title) === null
+              ? m(msg("Open Bots"))
+              : m(msg("Open chat")),
           onClick: () => {
             toastManager.close(toastId);
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
-            });
+            void openThread(environmentId, thread);
           },
         },
       });
@@ -209,9 +251,11 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const botCopy = copyForDelivery();
+    if (botCopy === undefined) return;
     try {
-      const notification = new Notification(title, {
-        body: thread.title,
+      const notification = new Notification(botCopy?.title ?? title, {
+        body: botCopy?.body ?? thread.title,
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
@@ -222,10 +266,7 @@ export function startThreadNotifications(
         notification.close();
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: thread.id },
-        });
+        void openThread(environmentId, thread);
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -440,6 +481,7 @@ export function startThreadNotifications(
     registry.subscribe(environmentThreadShells.threadRefsAtom, closeHiddenPending),
   ];
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadToasts);
+  const unsubscribeRooms = startRoomNotifications(router);
   onSettings();
 
   return () => {
@@ -447,6 +489,7 @@ export function startThreadNotifications(
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
+    unsubscribeRooms();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
     stopModeListeners();
