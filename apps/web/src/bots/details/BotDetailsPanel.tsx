@@ -1,11 +1,13 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { PencilIcon, XIcon } from "lucide-react";
 import { type KeyboardEvent, type Ref, useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 
+import { ShareMenu } from "../templates/ShareMenu";
+import type { BotFolder } from "./knowledge/botSkills";
 import { BotAvatar } from "../avatar/BotAvatar";
 import type { Bot } from "../botRoster";
 import { type BotDetailsTab, useBotsScreenStore } from "../screen/botsScreenStore";
@@ -57,7 +59,14 @@ export function BotDetailsPanel({
     >
       <div
         data-testid="bot-details-scroll"
-        className="scrollbar-gutter-stable flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto has-[[data-slot=bot-editor-footer]]:mb-14 [&>*]:shrink-0"
+        className={cn(
+          BOTS_THEME.pageBanner,
+          "scrollbar-gutter-stable flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [background-size:100%_--spacing(24)] bg-no-repeat has-[[data-slot=bot-editor-footer]]:mb-14 [&>*]:shrink-0",
+        )}
+        // A local background scrolls with the header but Chromium clips it at the gutter.
+        onScroll={({ currentTarget }) => {
+          currentTarget.style.backgroundPositionY = `${-currentTarget.scrollTop}px`;
+        }}
       >
         <BotDetailsBody bot={bot} />
       </div>
@@ -162,7 +171,7 @@ function BodyContent({ bot }: { bot: Bot }) {
 
   return (
     <>
-      <BotHeader bot={bot} onEdit={content === null ? edit : null} />
+      <BotHeader folder={folders.folder} bot={bot} onEdit={content === null ? edit : null} />
       {content !== null ? (
         <div className="flex min-w-0 grow flex-col px-7 pt-5 pb-7.5">{content}</div>
       ) : (
@@ -200,29 +209,44 @@ function BodyContent({ bot }: { bot: Bot }) {
  * A soft banner, the avatar overlapping it on the left, then the name and role. While the tabs
  * show, the avatar opens the avatar picker and the name opens the profile editor.
  */
-function BotHeader({ bot, onEdit }: { bot: Bot; onEdit: ((view: BotEditView) => void) | null }) {
+function BotHeader({
+  bot,
+  folder,
+  onEdit,
+}: {
+  bot: Bot;
+  folder: BotFolder;
+  onEdit: ((view: BotEditView) => void) | null;
+}) {
   const gt = useGT();
   const { name, title } = bot.manifest;
   const avatar = (
     <BotAvatar bot={bot} size="xl" working={bot.working} className="size-27 [&_svg]:size-full" />
   );
   return (
-    <div data-testid="bot-details-header" className="flex min-w-0 flex-col">
-      <div aria-hidden className={cn(BOTS_THEME.pageBanner, "h-24")} />
-      <div className="-mt-13.5 flex min-w-0 flex-col items-start px-8">
+    <div data-testid="bot-details-header" className="flex min-w-0 flex-col pt-10.5">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-8">
         {onEdit ? (
           <button
             type="button"
             aria-label={gt`Change avatar`}
-            className="-ms-4 flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            data-testid="bot-change-avatar"
+            className="group/avatar relative col-span-2 -ms-4 flex justify-self-start rounded-full hover:outline-2 hover:-outline-offset-2 hover:outline-foreground/15 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onClick={() => onEdit("avatar")}
           >
             {avatar}
+            <span
+              aria-hidden
+              data-slot="avatar-edit-badge"
+              className="absolute end-1 bottom-1 flex size-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs group-hover/avatar:text-foreground group-focus-visible/avatar:text-foreground"
+            >
+              <PencilIcon className="size-3.5" />
+            </span>
           </button>
         ) : (
-          <div className="-ms-4 flex">{avatar}</div>
+          <div className="col-span-2 -ms-4 flex">{avatar}</div>
         )}
-        <h2 className={cn("mb-0.5 w-full min-w-0", BOTS_THEME.pageName)}>
+        <h2 className={cn("mb-0.5 min-w-0", BOTS_THEME.pageName)}>
           {onEdit ? (
             <button
               type="button"
@@ -236,8 +260,11 @@ function BotHeader({ bot, onEdit }: { bot: Bot; onEdit: ((view: BotEditView) => 
             <span className="line-clamp-2 wrap-break-word">{name}</span>
           )}
         </h2>
+        {onEdit && <ShareMenu bot={bot} folder={folder} />}
         {title ? (
-          <p className={cn("line-clamp-2 w-full wrap-break-word", BOTS_THEME.pageText)}>{title}</p>
+          <p className={cn("col-span-2 line-clamp-2 w-full wrap-break-word", BOTS_THEME.pageText)}>
+            {title}
+          </p>
         ) : null}
       </div>
     </div>

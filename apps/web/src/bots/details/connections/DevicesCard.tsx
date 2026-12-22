@@ -3,12 +3,13 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 
 import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
+import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 
 import type { Bot } from "../../botRoster";
 import { BotSection, BotSectionAction, BotSectionEmpty } from "../BotSection";
 import { EnvironmentPageShell } from "../environment/EnvironmentList";
-import { type BotDevice, botDevices } from "./botDevices";
+import { type BotDevice, botDevices, isLocalTarget, targetAddress } from "./botDevices";
 
 /** The machines this app knows, the one the bot's folder is on first. */
 function useBotDevices(bot: Bot): BotDevice[] {
@@ -16,7 +17,8 @@ function useBotDevices(bot: Bot): BotDevice[] {
   return botDevices(
     environments.map((environment) => ({
       environmentId: environment.environmentId,
-      isPrimary: environment.entry.target._tag === "PrimaryConnectionTarget",
+      isLocal: isLocalTarget(environment.entry.target, isElectron),
+      address: targetAddress(environment.entry.target),
       runtimeLabel: environment.serverConfig?.environment.label ?? null,
       savedLabel: environment.label,
       machine: resolveEnvironmentMachineKind(environment.serverConfig),
@@ -26,14 +28,22 @@ function useBotDevices(bot: Bot): BotDevice[] {
   );
 }
 
-/** Where the bot runs, in a word: "This computer", or the linked machine's name. */
-export function useRunsOnLabel(bot: Bot): string {
+/**
+ * Where the bot runs: this computer, or the other machine's name. A bot whose machine isn't known
+ * yet counts as this computer.
+ */
+export function useRunsOn(bot: Bot): { readonly local: boolean; readonly label: string } {
   const gt = useGT();
   const device = useBotDevices(bot).find((entry) => entry.runsHere);
   if (!device || device.status === "this-computer" || device.name === null) {
-    return gt`This computer`;
+    return { local: true, label: gt`This computer` };
   }
-  return device.name;
+  return { local: false, label: device.name };
+}
+
+/** Where the bot runs, in a word: "This computer", or the other machine's name. */
+export function useRunsOnLabel(bot: Bot): string {
+  return useRunsOn(bot).label;
 }
 
 /** Runs on's page: the machine the bot's folder is on, and the other machines linked here. */

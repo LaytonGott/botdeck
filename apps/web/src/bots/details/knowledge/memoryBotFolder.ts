@@ -21,17 +21,19 @@ export function memoryBotFolder(
       files.set(path, contents);
       return true;
     },
-    listFolders: async (path) => {
+    listEntries: async (path) => {
       const prefix = `${path}/`;
-      const names = new Set<string>();
+      const names = new Map<string, "file" | "directory">();
       for (const file of files.keys()) {
         if (!file.startsWith(prefix)) continue;
         const rest = file.slice(prefix.length);
         const slash = rest.indexOf("/");
-        if (slash > 0) names.add(rest.slice(0, slash));
+        if (slash > 0) names.set(prefix + rest.slice(0, slash), "directory");
+        else names.set(file, "file");
       }
-      return names.size === 0 ? null : [...names];
+      return names.size === 0 ? null : [...names].map(([path, kind]) => ({ path, kind }));
     },
+    isInFolder: async (folder, path) => files.has(`${folder}/${path}`),
   };
 }
 

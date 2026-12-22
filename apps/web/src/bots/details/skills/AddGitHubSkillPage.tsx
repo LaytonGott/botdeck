@@ -1,13 +1,12 @@
 import { T, useGT } from "gt-react";
-import { CheckIcon, FileMinusIcon, OctagonXIcon, TriangleAlertIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { CheckIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
-import { Switch } from "~/components/ui/switch";
 import { cn } from "~/lib/utils";
 
 import type { Bot } from "../../botRoster";
@@ -25,16 +24,12 @@ import {
 } from "./githubSkillSource";
 import { parseGitHubSkillUrl } from "./githubSkillUrl";
 import { allowedSkillDomains, reviewSkill, type SkillReadResult } from "./skillChecks";
-import {
-  actionErrorText,
-  blockText,
-  dropText,
-  issueLocation,
-  sourceErrorText,
-  sourceLabel,
-  warningText,
-} from "./skillCopy";
-import { TRUSTED_SKILL_OWNERS } from "./trustedOwners";
+import { actionErrorText, sourceErrorText, sourceLabel } from "./skillCopy";
+import { skillCacheRoot } from "./skillInstall";
+import { SkillModelCheckCard } from "./SkillModelCheckCard";
+import { type SkillCheckState, skillAddStep } from "./skillModelCheck";
+import { createSkillCheckRunDeps, runSkillModelCheck } from "./skillModelRun";
+import { SkillMdPreview, SkillReviewIssues, SkillScriptsToggle } from "./SkillReviewIssues";
 import { useSkillSourceDeps } from "./useSkillSourceDeps";
 
 interface PickedSkill {
@@ -73,6 +68,47 @@ export function AddGitHubSkillPage({
   const [url, setUrl] = useState("");
   const [stage, setStage] = useState<Stage>({ kind: "url", error: null });
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [checks, setChecks] = useState<Readonly<Record<string, SkillCheckState>>>({});
+  const checkRuns = useRef(new Set<AbortController>());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the page stops model checks still running
+  useEffect(() => {
+    const runs = checkRuns.current;
+    return () => {
+      for (const run of runs) run.abort();
+    };
+  }, []);
+
+  /** Has the model read a skill the hard checks let through; nothing runs for a blocked one. */
+  const startCheck = async (source: SkillSource, picked: PickedSkill) => {
+    const key = picked.skill.folder;
+    const allowed = allowedSkillDomains(bot.manifest.provider);
+    const plain = reviewPicked(source, picked, false, allowed);
+    if (plain.blocks.length > 0 || picked.taken || plain.name === null) {
+      setChecks((current) => ({ ...current, [key]: { kind: "skipped" } }));
+      return;
+    }
+    // Every file Add could write, scripts included when they pass the checks.
+    const withScripts = reviewPicked(source, picked, true, allowed);
+    const files = (withScripts.blocks.length === 0 ? withScripts : plain).install;
+    const run = new AbortController();
+    checkRuns.current.add(run);
+    setChecks((current) => ({ ...current, [key]: { kind: "checking" } }));
+    const outcome = await runSkillModelCheck(createSkillCheckRunDeps(), {
+      environmentId: bot.ref.environmentId,
+      projectId: bot.ref.projectId,
+      cwd: skillCacheRoot(botsFolder),
+      skill: { name: plain.name },
+      files,
+      signal: run.signal,
+    }).catch(() => ({ ok: false, reason: "failed" }) as const);
+    checkRuns.current.delete(run);
+    let next: SkillCheckState;
+    if (outcome.ok) next = { kind: "done", check: outcome.check };
+    else if (outcome.reason === "aborted") return;
+    else next = { kind: "failed", reason: outcome.reason };
+    setChecks((current) => ({ ...current, [key]: next }));
+  };
 
   const review = async (source: SkillSource, skills: readonly FoundSkill[]) => {
     setStage({ kind: "loading", label: gt`Checking files…` });
@@ -88,7 +124,9 @@ export function AddGitHubSkillPage({
           (await isSkillNameTaken(deps, name, skillSourceRef(source, skill))));
       picked.push({ skill, reads, taken });
     }
+    setChecks({});
     setStage({ kind: "review", source, picked });
+    for (const entry of picked) void startCheck(source, entry);
   };
 
   const check = async () => {
@@ -191,6 +229,8 @@ export function AddGitHubSkillPage({
             bot={bot}
             source={stage.source}
             picked={picked}
+            check={checks[picked.skill.folder] ?? { kind: "checking" }}
+            onRetryCheck={() => void startCheck(stage.source, picked)}
             onAdded={onAdded}
           />
         ))
@@ -283,11 +323,15 @@ function SkillReviewCard({
   bot,
   source,
   picked,
+  check,
+  onRetryCheck,
   onAdded,
 }: {
   bot: Bot;
   source: SkillSource;
   picked: PickedSkill;
+  check: SkillCheckState;
+  onRetryCheck: () => void;
   onAdded: () => void;
 }) {
   const gt = useGT();
@@ -295,6 +339,7 @@ function SkillReviewCard({
   const [includeScripts, setIncludeScripts] = useState(false);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState<SkillActionResult | null>(null);
+  const [confirmingDanger, setConfirmingDanger] = useState(false);
   const review = reviewPicked(
     source,
     picked,
@@ -306,14 +351,23 @@ function SkillReviewCard({
   const blocked = review.blocks.length > 0;
   const title = review.name ?? picked.skill.folder.split("/").at(-1) ?? source.repo;
 
-  const add = async () => {
+  const add = async (dangerConfirmed: boolean) => {
     if (blocked || taken || adding || added) return;
+    const step = skillAddStep(check, dangerConfirmed);
+    if (step === "wait") return;
+    if (step === "confirm") {
+      setConfirmingDanger(true);
+      return;
+    }
+    setConfirmingDanger(false);
     setAdding(true);
     const outcome = await installGitHubSkill(
       deps,
       review,
       skillSourceRef(source, picked.skill),
       new Date().toISOString(),
+      undefined,
+      check.kind === "done" ? check.check : undefined,
     ).catch((): SkillActionResult => ({ ok: false, error: "unexpected" }));
     setAdding(false);
     setResult(outcome);
@@ -337,94 +391,14 @@ function SkillReviewCard({
         </p>
       </div>
 
-      {blocked ? (
-        <IssueList
-          testId="github-skill-blocks"
-          tone="block"
-          title={gt`Can't be added`}
-          rows={review.blocks.map((issue) => ({
-            location: issueLocation(issue.file, issue.line),
-            text: blockText(gt, issue.code),
-            detail: issue.detail,
-          }))}
-        />
-      ) : null}
-      {review.warnings.length > 0 ? (
-        <IssueList
-          testId="github-skill-warnings"
-          tone="warning"
-          title={gt`Check before adding`}
-          rows={review.warnings.map((issue) => ({
-            location: issueLocation(issue.file, issue.line),
-            text: warningText(gt, issue.code),
-            detail: issue.detail,
-          }))}
-        />
-      ) : null}
-      {review.dropped.length > 0 || review.strippedKeys.length > 0 ? (
-        <IssueList
-          testId="github-skill-changes"
-          tone="change"
-          title={gt`Changed before adding`}
-          rows={[
-            ...(review.strippedKeys.length > 0
-              ? [
-                  {
-                    location: "SKILL.md",
-                    text: gt`Frontmatter trimmed to name and description`,
-                    detail: review.strippedKeys.join(", "),
-                  },
-                ]
-              : []),
-            ...review.dropped.map((file) => ({
-              location: file.path,
-              text: dropText(gt, file.reason),
-              detail: "",
-            })),
-          ]}
-        />
+      <SkillReviewIssues review={review} />
+
+      {check.kind !== "skipped" && !blocked && !taken ? (
+        <SkillModelCheckCard state={check} onRetry={onRetryCheck} />
       ) : null}
 
-      {review.hasScripts ? (
-        <div className={cn(BOTS_THEME.card, "flex min-w-0 flex-col gap-1 px-4 py-3")}>
-          <label className="flex min-w-0 items-center justify-between gap-3 text-sm">
-            <span>
-              <T>Include scripts</T>
-            </span>
-            <Switch
-              checked={review.scriptsIncluded}
-              disabled={!review.trusted || adding || added}
-              onCheckedChange={(next) => setIncludeScripts(next)}
-            />
-          </label>
-          {review.trusted ? (
-            <p className="text-xs text-muted-foreground">
-              <T>Scripts are copied as files, checked like the rest, and never run here.</T>
-            </p>
-          ) : (
-            <p className="text-xs text-destructive-foreground">
-              {gt`Scripts are only kept from trusted owners: ${{ owners: TRUSTED_SKILL_OWNERS.join(", ") }}.`}
-            </p>
-          )}
-        </div>
-      ) : null}
-
-      {review.skillMd !== null ? (
-        <div className="flex min-w-0 flex-col gap-2">
-          <BotCardLabel>
-            <T>SKILL.md as it will be added</T>
-          </BotCardLabel>
-          <pre
-            data-testid="github-skill-md"
-            className={cn(
-              BOTS_THEME.card,
-              "max-h-80 overflow-auto px-4 py-3 font-mono text-xs leading-5 whitespace-pre-wrap wrap-break-word",
-            )}
-          >
-            {review.skillMd}
-          </pre>
-        </div>
-      ) : null}
+      <SkillScriptsToggle review={review} disabled={adding || added} onChange={setIncludeScripts} />
+      <SkillMdPreview review={review} />
 
       {taken && review.name !== null ? (
         <p role="alert" className="px-1 text-sm text-destructive-foreground">
@@ -435,81 +409,55 @@ function SkillReviewCard({
           {actionErrorText(gt, result.error)}
         </p>
       ) : null}
-      <div className="flex items-center justify-end gap-3">
-        {added ? (
-          <span className="flex items-center gap-1 text-sm text-muted-foreground">
-            <CheckIcon aria-hidden className="size-4" />
-            <T>Added</T>
-          </span>
-        ) : (
-          <Button size="sm" disabled={blocked || taken || adding} onClick={() => void add()}>
-            {adding ? <Spinner /> : null}
-            <T>Add skill</T>
-          </Button>
-        )}
-      </div>
-    </article>
-  );
-}
-
-const TONES = {
-  block: {
-    icon: OctagonXIcon,
-    title: "text-destructive-foreground",
-    iconClass: "text-destructive-foreground",
-  },
-  warning: {
-    icon: TriangleAlertIcon,
-    title: "text-foreground",
-    iconClass: "text-amber-600 dark:text-amber-400",
-  },
-  change: {
-    icon: FileMinusIcon,
-    title: "text-foreground",
-    iconClass: "text-muted-foreground",
-  },
-} as const;
-
-function IssueList({
-  title,
-  tone,
-  rows,
-  testId,
-}: {
-  title: string;
-  tone: keyof typeof TONES;
-  rows: readonly { location: string | null; text: string; detail: string }[];
-  testId: string;
-}) {
-  const { icon: Icon, title: titleClass, iconClass } = TONES[tone];
-  return (
-    <section
-      aria-label={title}
-      data-testid={testId}
-      className={cn(
-        BOTS_THEME.card,
-        "flex min-w-0 flex-col gap-2 px-4 py-3",
-        tone === "block" && "border-destructive/40 dark:border-destructive/40",
+      {confirmingDanger && !added ? (
+        <div
+          role="alertdialog"
+          aria-label={gt`Add anyway?`}
+          className={cn(
+            BOTS_THEME.card,
+            "flex min-w-0 flex-col gap-3 border-destructive/40 px-4 py-3 dark:border-destructive/40",
+          )}
+        >
+          <p className="text-sm">
+            <T>
+              The model check found danger in this skill. Add it only if you trust where it came
+              from.
+            </T>
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setConfirmingDanger(false)}>
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={adding}
+              onClick={() => void add(true)}
+            >
+              {adding ? <Spinner /> : null}
+              <T>Add anyway</T>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-end gap-3">
+          {added ? (
+            <span className="flex items-center gap-1 text-sm text-muted-foreground">
+              <CheckIcon aria-hidden className="size-4" />
+              <T>Added</T>
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              disabled={blocked || taken || adding || skillAddStep(check, false) === "wait"}
+              onClick={() => void add(false)}
+            >
+              {adding ? <Spinner /> : null}
+              <T>Add skill</T>
+            </Button>
+          )}
+        </div>
       )}
-    >
-      <h4 className={cn("flex items-center gap-2 text-sm font-medium", titleClass)}>
-        <Icon aria-hidden className={cn("size-4 shrink-0", iconClass)} />
-        {title}
-      </h4>
-      <ul className="flex min-w-0 flex-col gap-1.5">
-        {rows.map((row, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- Rows have no identity beyond their order.
-          <li key={index} className="flex min-w-0 flex-col text-sm">
-            <span>{row.text}</span>
-            {row.location || row.detail ? (
-              <span className="flex min-w-0 gap-2 font-mono text-xs text-muted-foreground">
-                {row.location ? <span className="shrink-0">{row.location}</span> : null}
-                {row.detail ? <span className="min-w-0 truncate">{row.detail}</span> : null}
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </section>
+    </article>
   );
 }

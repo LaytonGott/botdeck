@@ -3,9 +3,11 @@ import { T, useGT } from "gt-react";
 import { BlocksIcon, Settings2Icon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 
-/** The roster footer: settings, and a placeholder for connecting outside apps. */
+import { ConnectAppsHint } from "../details/connections/ConnectAppsHint";
+
+/** The roster footer: settings, and how to connect outside apps, as the Connectors card shows. */
 export function ConnectAppsBar(): React.ReactElement {
   const gt = useGT();
   const navigate = useNavigate();
@@ -29,14 +31,7 @@ export function ConnectAppsBar(): React.ReactElement {
           </span>
         </PopoverTrigger>
         <PopoverPopup side="top" align="start" width="sm">
-          <div className="flex flex-col gap-2">
-            <PopoverTitle>
-              <T>Link apps</T>
-            </PopoverTitle>
-            <p className="text-sm text-muted-foreground">
-              <T>Connecting your email, calendar and chat apps is coming soon.</T>
-            </p>
-          </div>
+          <ConnectAppsHint />
         </PopoverPopup>
       </Popover>
     </div>

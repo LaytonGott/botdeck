@@ -12,6 +12,7 @@ import { memorySearch } from "./BotMemoryIndex.ts";
 export const recallBytes = 1280;
 export const checkpointBytes = 4096;
 const maxRows = 48;
+const encodeOrdinals = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Number)));
 const share = "Share with all bots: ";
 
 export interface MemoryQuery {
@@ -19,6 +20,7 @@ export interface MemoryQuery {
   readonly projectId: string;
   readonly prompt: string;
   readonly before: number;
+  readonly nativeOrdinals?: readonly number[];
   readonly boundary: number;
   readonly checkpoint: boolean;
   readonly constraintsOnly?: boolean;
@@ -177,7 +179,7 @@ function renderMemory(
   search: ReturnType<typeof memorySearch>,
 ) {
   const words = terms(input.prompt.slice(0, 2048));
-  const passages = [...words, ...search.expanded];
+  const passages = [...words, ...search.expanded, ...search.shortGroups.flat()];
   const aggregate = aggregateRecall(input);
   const personal = personalRecall(input) || aggregate;
   const discussesReplies = /\b(you|your|assistant|suggested|recommended|advice)\b/i.test(
@@ -325,9 +327,12 @@ export const readBotMemory = Effect.fn("BotMemory.read")(
       AND json_extract(messages.payload_json,'$.linkedSender') IS NULL
       AND json_extract(messages.payload_json,'$.notification') IS NULL
       AND length(json_extract(messages.payload_json,'$.text')) > 0`;
+    const outsideNative = input.nativeOrdinals?.length
+      ? sql`runs.ordinal NOT IN (SELECT value FROM json_each(${yield* encodeOrdinals(input.nativeOrdinals)}))`
+      : sql`1`;
     const scoped = sql`messages.thread_id = ${input.threadId}
       AND threads.project_id = ${input.projectId}
-      AND runs.ordinal >= ${input.boundary} AND runs.ordinal < ${input.before}`;
+      AND runs.ordinal >= ${input.boundary} AND runs.ordinal < ${input.before} AND ${outsideNative}`;
     const join = sql`JOIN orchestration_v2_projection_runs runs ON runs.run_id = messages.run_id
         AND runs.thread_id = messages.thread_id
       JOIN orchestration_v2_projection_threads threads ON threads.thread_id = messages.thread_id`;
@@ -335,10 +340,13 @@ export const readBotMemory = Effect.fn("BotMemory.read")(
       messages.thread_id AS origin, messages.role, runs.ordinal`;
     const body = sql`json_extract(messages.payload_json,'$.text')`;
     const start = sql`substr(${body},1,4096)`;
-    const recent = yield* sql<Evidence>`
+    const hasHistory = input.before > Math.max(1, input.boundary);
+    const recent = hasHistory
+      ? yield* sql<Evidence>`
       SELECT ${fields}, ${start} AS body, 0 AS shared FROM orchestration_v2_projection_messages messages
       ${join} WHERE ${scoped} AND ${eligible}
-      ORDER BY messages.created_at DESC, messages.message_id DESC LIMIT ${aggregateRecall(input) ? 96 : personalRecall(input) ? 64 : 18}`;
+      ORDER BY messages.created_at DESC, messages.message_id DESC LIMIT ${aggregateRecall(input) ? 96 : personalRecall(input) ? 64 : 18}`
+      : [];
 
     const keywords = input.constraintsOnly ? [] : terms(input.prompt.slice(0, 2048)).slice(0, 12);
     const indexed =
@@ -349,14 +357,24 @@ export const readBotMemory = Effect.fn("BotMemory.read")(
       shared: boolean,
       mandatory = false,
       page?: number,
+      short = false,
     ) => {
+      if (!shared && !hasHistory) return Effect.succeed([]);
       const match = words.map((w) => '"' + w + '"').join(" OR ");
       // Join before limiting so a busy neighboring bot cannot displace local hits.
       const restriction = mandatory
         ? sql`messages.role='user' AND (
            lower(${body}) LIKE 'decision:%' OR lower(${body}) LIKE 'constraint:%'
            OR lower(${body}) LIKE 'remember %')`
-        : sql`1`;
+        : short
+          ? // Reject embedded trigrams before LIMIT, then verify Unicode boundaries with tokensFor.
+            sql.or(
+              words.map(
+                (word) =>
+                  sql`(' ' || lower(${body}) || ' ') GLOB ${"*[^a-z0-9_]" + word + "[^a-z0-9_]*"}`,
+              ),
+            )
+          : sql`1`;
       const scope = shared
         ? sql`messages.role='user' AND threads.title GLOB 'Bot Chat @*'
             AND messages.thread_id <> ${input.threadId}
@@ -421,6 +439,15 @@ export const readBotMemory = Effect.fn("BotMemory.read")(
     const related =
       indexed && search.expanded.length ? yield* lookup(search.expanded, false, false, 24) : [];
     const found = [...refined, ...first, ...related];
+    if (indexed) {
+      for (const group of search.shortGroups) {
+        const page = yield* lookup(group, false, false, 12, true);
+        for (const row of page) {
+          const tokens = search.tokensFor(row.body);
+          if (group.some((word) => tokens.has(word))) found.push(row);
+        }
+      }
+    }
     const focus = refined.length ? selective : keywords;
     // Lookup by subject too: a query containing only an obsolete value must
     // not resurrect the old decision after a correction changed that value.
@@ -465,7 +492,7 @@ export const readBotMemory = Effect.fn("BotMemory.read")(
         JOIN orchestration_v2_projection_threads threads ON threads.thread_id = runs.thread_id
         WHERE runs.thread_id = ${input.threadId} AND threads.project_id = ${input.projectId}
           AND runs.ordinal >= ${input.boundary} AND runs.ordinal < ${input.before}
-          AND ${eligible} AND runs.ordinal IN ${sql.in(surrounding)}
+          AND ${outsideNative} AND ${eligible} AND runs.ordinal IN ${sql.in(surrounding)}
         ORDER BY messages.created_at DESC, messages.message_id DESC LIMIT 156`
       : [];
     const candidates = [

@@ -906,7 +906,10 @@ export function StorageCleanupSections({ singleMachine = false }: { singleMachin
           variant={singleMachine ? "grouped" : "plain"}
         >
           {singleMachine ? (
-            <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+            <p
+              role="status"
+              className="px-4 py-3 text-xs leading-normal text-muted-foreground sm:px-5"
+            >
               {gt`Update this machine to use storage cleanup.`}
             </p>
           ) : (

@@ -499,3 +499,94 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
     );
   }),
 );
+
+it.effect.each(["startup", "second-instance", "early-second-instance", "open-url"] as const)(
+  "hands a botdeck template link to the renderer through the %s handler",
+  (entry) =>
+    Effect.gen(function* () {
+      storageMock.mockReturnValue(storageAdapter);
+      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+      const link = "botdeck://template/0123456789abcdef0123";
+      const listeners = new Map<string, (...args: unknown[]) => void>();
+      const received: Array<string> = [];
+      const electronApp = {
+        whenReady: Effect.void,
+        on: (name: string, listener: (...args: unknown[]) => void) =>
+          Effect.sync(() => {
+            listeners.set(name, listener);
+          }),
+      } as unknown as ElectronApp.ElectronApp["Service"];
+      yield* Effect.gen(function* () {
+        const clerk = yield* DesktopClerk.DesktopClerk;
+        // Windows hands a link to a running app as the second launch's argv.
+        if (entry === "early-second-instance") listeners.get("second-instance")!({}, ["t3", link]);
+        yield* clerk.configure;
+        if (entry === "second-instance") listeners.get("second-instance")!({}, ["t3", link]);
+        if (entry === "open-url") {
+          const event = { preventDefault: vi.fn() };
+          listeners.get("open-url")!(event, link);
+          assert.strictEqual(event.preventDefault.mock.calls.length, 1);
+        }
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(received, [link]);
+      }).pipe(
+        Effect.provide(layerDesktopClerk(true, [], "win32", undefined, undefined, listeners)),
+        // With the app closed, the link arrives as the launch's own argument.
+        Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
+        Effect.provideService(ElectronApp.ElectronApp, electronApp),
+        Effect.provideService(
+          ElectronWindow.ElectronWindow,
+          {} as ElectronWindow.ElectronWindow["Service"],
+        ),
+        Effect.provideService(
+          DesktopWebLinks.DesktopWebLinks,
+          DesktopWebLinks.DesktopWebLinks.of({
+            receive: (url) => Effect.sync(() => void received.push(url)),
+            setRendererReady: () => Effect.void,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("leaves botdeck links other than templates alone", () =>
+  Effect.gen(function* () {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const received: Array<string> = [];
+    const electronApp = {
+      whenReady: Effect.void,
+      on: (name: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(name, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    yield* Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      yield* clerk.configure;
+      for (const url of ["botdeck://template/", "botdeck://template/a/b", "botdeck://other/abc"]) {
+        const event = { preventDefault: vi.fn() };
+        listeners.get("open-url")!(event, url);
+        assert.strictEqual(event.preventDefault.mock.calls.length, 0, url);
+      }
+      yield* Effect.yieldNow;
+      assert.deepStrictEqual(received, []);
+    }).pipe(
+      Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+      Effect.provideService(HostProcess.Arguments, ["t3"]),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(
+        ElectronWindow.ElectronWindow,
+        {} as ElectronWindow.ElectronWindow["Service"],
+      ),
+      Effect.provideService(
+        DesktopWebLinks.DesktopWebLinks,
+        DesktopWebLinks.DesktopWebLinks.of({
+          receive: (url) => Effect.sync(() => void received.push(url)),
+          setRendererReady: () => Effect.void,
+        }),
+      ),
+    );
+  }),
+);

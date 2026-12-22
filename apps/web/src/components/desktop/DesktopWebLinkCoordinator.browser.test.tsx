@@ -9,6 +9,7 @@ import { act, render, stubGlobal } from "../../../test/render";
 const state = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
   routeParams: {} as Record<string, string>,
+  pathname: "/",
   preview: vi.fn(),
   openLink: vi.fn(async () => undefined),
   navigate: vi.fn(async (): Promise<void> => undefined),
@@ -28,7 +29,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   useRouter: (() => ({
     navigate: state.navigate,
     subscribe: () => () => undefined,
-    state: { matches: [{ params: state.routeParams }] },
+    state: { matches: [{ params: state.routeParams }], location: { pathname: state.pathname } },
   })) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -113,6 +114,7 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { useBotsScreenStore } from "../../bots/screen/botsScreenStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
@@ -144,6 +146,8 @@ function setup() {
   state.localEnvironmentDisabled = false;
   state.projects = [];
   state.routeParams = {};
+  state.pathname = "/";
+  useBotsScreenStore.setState({ templateReview: null, templateGalleryOpen: false });
   state.preview
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }));
@@ -352,4 +356,35 @@ it("pairs with Local environment disabled, where there is no primary environment
   await vi.waitFor(() =>
     expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl }),
   );
+});
+
+it("opens a botdeck template link's review in Bots, at launch and while open", async () => {
+  setup();
+  const gistId = "0123456789abcdef0123";
+  await using _coordinator = await mount(`botdeck://template/${gistId}`);
+  await vi.waitFor(() =>
+    expect(useBotsScreenStore.getState().templateReview).toEqual({ gistId, from: "link" }),
+  );
+  expect(state.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/bots" });
+  expect(state.openExternal).not.toHaveBeenCalled();
+});
+
+it("reviews a template link without leaving the open bot", async () => {
+  setup();
+  state.pathname = "/bots/local/effect";
+  await using _coordinator = await mount("botdeck://template/fedcba9876543210/");
+  await vi.waitFor(() =>
+    expect(useBotsScreenStore.getState().templateReview).toEqual({
+      gistId: "fedcba9876543210",
+      from: "link",
+    }),
+  );
+  expect(state.navigate).not.toHaveBeenCalled();
+});
+
+it("ignores a botdeck link that is not a template", async () => {
+  setup();
+  await using _coordinator = await mount("botdeck://template/../../etc");
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalled());
+  expect(useBotsScreenStore.getState().templateReview).toBeNull();
 });

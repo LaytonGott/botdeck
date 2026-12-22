@@ -796,6 +796,15 @@ function ScheduledTaskRowsSkeleton() {
   );
 }
 
+// Bot routines start their prompt with an internal `[Routine: name]` marker (see routineName).
+function routinePrefix(prompt: string): string {
+  return /^\[Routine:[^\]\r\n]*\]\s*/.exec(prompt)?.[0] ?? "";
+}
+
+function promptWithoutRoutinePrefix(prompt: string): string {
+  return prompt.slice(routinePrefix(prompt).length);
+}
+
 function ScheduledTaskRow({
   environmentId,
   task,
@@ -856,7 +865,7 @@ function ScheduledTaskRow({
   return (
     <SettingsRow
       title={task.title}
-      description={<span className="line-clamp-2">{task.prompt}</span>}
+      description={<span className="line-clamp-2">{promptWithoutRoutinePrefix(task.prompt)}</span>}
       status={
         <div className="flex flex-wrap items-center gap-2">
           <span>
@@ -1532,9 +1541,11 @@ function ScheduledTaskEditorForm({
     "webhookTasks",
     messages,
   );
+  // The editor hides a routine's marker and puts it back on save, so editing keeps the bot link.
+  const [savedRoutinePrefix] = useState(() => (task ? routinePrefix(task.prompt) : ""));
   const [draft, setDraft] = useState<DraftState>(() =>
     task
-      ? taskToDraft(task)
+      ? { ...taskToDraft(task), prompt: promptWithoutRoutinePrefix(task.prompt) }
       : {
           ...EMPTY_DRAFT,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
@@ -1691,7 +1702,7 @@ function ScheduledTaskEditorForm({
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),
-      prompt: draft.prompt.trim(),
+      prompt: `${savedRoutinePrefix}${draft.prompt.trim()}`,
       enabled: draft.enabled,
       schedule,
       projectId: selectedProjectId as ProjectId,

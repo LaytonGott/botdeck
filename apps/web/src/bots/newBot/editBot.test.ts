@@ -211,6 +211,106 @@ describe("buildEditBotWrites", () => {
     expect(buildEditBotWrites(bot, values, agents)[0]!.contents).toBe(agents);
   });
 
+  it("keeps a fenced '## Your rules' example and reads the real rules under it", () => {
+    const template = fillTemplate({ ...manifest, rules: "Real rule" })["AGENTS.md"]!;
+    // An example block before the real heading, in a section written by hand.
+    const example = [
+      "## How to write rules",
+      "",
+      "```md",
+      "## Your rules",
+      "",
+      "- Example rule",
+      "```",
+    ].join("\n");
+    const current = template.replace("\n## Your rules", `\n${example}\n\n## Your rules`);
+    const project = makeBotProject({ defaultModelSelection: modelSelection });
+    const editable = editableValuesForBot({ project, manifest }, current);
+    expect(editable.rules).toBe("Real rule");
+    expect(rulesFromAgentsFile(current)).toBe("Real rule");
+
+    // Saving only the name keeps the example and the real rules as they were.
+    const saved = buildEditBotWrites({ manifest }, { ...editable, name: "Scout Two" }, current)[0]!
+      .contents;
+    expect(saved).toContain(example);
+    expect(saved).toContain("- Real rule");
+    expect(saved.split("## Your rules").length - 1).toBe(2);
+    expect(rulesFromAgentsFile(saved)).toBe("Real rule");
+    expect(
+      buildEditBotWrites({ manifest }, { ...editable, name: "Scout Two" }, saved)[0]!.contents,
+    ).toBe(saved);
+  });
+
+  it("keeps a fenced '## Your rules' example directly under the real rules in both files", () => {
+    const template = fillTemplate({ ...manifest, rules: "Real rule" })["AGENTS.md"]!;
+    const example = ["```md", "## Your rules", "", "- Example rule", "```"].join("\n");
+    const styleExample = ["~~~", "## Every turn", "~~~"].join("\n");
+    const current = `${template.trimEnd()}\n\n${example}\n`.replace(
+      "\n## Your rules",
+      `\n${styleExample}\n\n## Your rules`,
+    );
+    const project = makeBotProject({ defaultModelSelection: modelSelection });
+    const editable = editableValuesForBot({ project, manifest }, current);
+    expect(editable.rules).toBe("Real rule");
+
+    const writes = buildEditBotWrites({ manifest }, { ...editable, name: "Scout Two" }, current);
+    for (const write of writes.slice(0, 2)) {
+      expect(write.contents).toContain(`- Real rule\n\n${example}\n`);
+      expect(write.contents).toContain(styleExample);
+      expect(write.contents).toContain("Scout Two");
+      expect(rulesFromAgentsFile(write.contents)).toBe("Real rule");
+    }
+    expect(writes.map((write) => write.relativePath).slice(0, 2)).toEqual([
+      "AGENTS.md",
+      "GEMINI.md",
+    ]);
+    const saved = writes[0]!.contents;
+    expect(writes[1]!.contents).toBe(saved);
+    // Saving again keeps one copy of each example.
+    const again = buildEditBotWrites({ manifest }, { ...editable, name: "Scout Two" }, saved);
+    expect(again[0]!.contents).toBe(saved);
+    expect(again[1]!.contents).toBe(saved);
+    expect(saved.split(example).length - 1).toBe(1);
+    // A rules edit keeps the example too.
+    const edited = buildEditBotWrites({ manifest }, { ...editable, rules: "New rule" }, saved)[0]!
+      .contents;
+    expect(edited).toContain(`- New rule\n\n${example}\n`);
+    expect(rulesFromAgentsFile(edited)).toBe("New rule");
+  });
+
+  it("replaces or drops a fenced example in the instructions, keeping hand-added ones", () => {
+    const oldJson = ["```json", '{ "old": true }', "```"].join("\n");
+    const newJson = ["```json", '{ "new": true }', "```"].join("\n");
+    const withJson = { ...manifest, description: `Reply like this:\n\n${oldJson}` };
+    const handPreamble = ["~~~", "## Every turn (an example of mine)", "~~~"].join("\n");
+    const handRules = ["```md", "## Your rules", "- Example rule", "```"].join("\n");
+    const current =
+      `${fillTemplate({ ...withJson, rules: "Real rule" })["AGENTS.md"]!.trimEnd()}\n\n${handRules}\n`.replace(
+        "\n## Every turn",
+        `\n${handPreamble}\n\n## Every turn`,
+      );
+    const project = makeBotProject({ defaultModelSelection: modelSelection });
+    const editable = editableValuesForBot({ project, manifest: withJson }, current);
+    const save = (description: string) =>
+      buildEditBotWrites({ manifest: withJson }, { ...editable, description }, current);
+
+    for (const [description, kept, gone] of [
+      [`Reply like this:\n\n${newJson}`, [newJson], [oldJson]],
+      ["Reply in plain text.", [], [oldJson, newJson]],
+      [withJson.description, [oldJson], [newJson]],
+    ] as const) {
+      const writes = save(description).slice(0, 2);
+      expect(writes.map((write) => write.relativePath)).toEqual(["AGENTS.md", "GEMINI.md"]);
+      for (const { contents } of writes) {
+        for (const block of kept) expect(contents.split(block).length - 1).toBe(1);
+        for (const block of gone) expect(contents).not.toContain(block);
+        expect(contents).toContain(handPreamble);
+        expect(contents).toContain(`- Real rule\n\n${handRules}\n`);
+        expect(rulesFromAgentsFile(contents)).toBe("Real rule");
+      }
+    }
+  });
+
   it("keeps the manifest provider and model when no selection is supplied", () => {
     const writes = buildEditBotWrites(bot, { ...values, modelSelection: null });
     expect(JSON.parse(writes[2]!.contents)).toMatchObject({

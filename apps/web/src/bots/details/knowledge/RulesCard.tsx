@@ -1,5 +1,6 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { T, useGT } from "gt-react";
-import { EllipsisIcon, PencilIcon, PlusIcon, TrashIcon } from "lucide-react";
+import { EllipsisIcon, PencilIcon, TrashIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -10,10 +11,11 @@ import { cn } from "~/lib/utils";
 
 import type { Bot } from "../../botRoster";
 import { BOTS_THEME } from "../../screen/botsTheme";
-import { PageEmpty, PageSection } from "../BotPageParts";
+import { PAGE_LABEL_ACTION, PageEmpty, PageSection } from "../BotPageParts";
 import { parseRules, withRuleAdded, withRuleRemoved } from "./agentsLists";
 import type { AgentsChangeResult } from "./knowledgeActions";
 import { KnowledgeSkeletons } from "./knowledgeParts";
+import { setRuleDraft, submitRuleDraft, useRuleDrafts } from "./ruleDrafts";
 import { type BotFolders, saveAgentsChange, useAgentsText } from "./useBotKnowledge";
 
 type GT = ReturnType<typeof useGT>;
@@ -47,7 +49,10 @@ export function RulesCard({
   const gt = useGT();
   const agents = useAgentsText(bot);
   const rules = agents.text === null ? null : parseRules(agents.text);
-  const [busy, setBusy] = useState(false);
+  const draftKey = scopedProjectKey(bot.ref);
+  const pending = useRuleDrafts((state) => state.pending.has(draftKey));
+  const [changing, setBusy] = useState(false);
+  const busy = changing || pending;
   const [error, setError] = useState<string | null>(null);
 
   const change = async (edit: (text: string) => string | null) => {
@@ -82,7 +87,8 @@ export function RulesCard({
           ))
         )}
         <AddRuleRow
-          disabled={agents.text === null}
+          draftKey={draftKey}
+          disabled={agents.text === null || busy}
           busy={busy}
           onAdd={(draft) => change((text) => withRuleAdded(text, draft))}
           onEditAll={onEditAll}
@@ -155,13 +161,16 @@ function RuleRow({
 /**
  * "+ Add rule": a quiet row that turns into a field; Enter adds, Escape puts it away. The field
  * also opens the multiline editor, the way to paste several rules even when there are none yet.
+ * What is typed stays open in the field after that editor and Back.
  */
 function AddRuleRow({
+  draftKey,
   disabled,
   busy,
   onAdd,
   onEditAll,
 }: {
+  draftKey: string;
   disabled: boolean;
   busy: boolean;
   onAdd: (draft: string) => Promise<boolean>;
@@ -169,8 +178,8 @@ function AddRuleRow({
 }) {
   const gt = useGT();
   const fieldId = useId();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const draft = useRuleDrafts((state) => state.drafts[draftKey] ?? "");
+  const [editing, setEditing] = useState(draft !== "");
   if (!editing) {
     return (
       <button
@@ -188,11 +197,9 @@ function AddRuleRow({
     );
   }
   const submit = async () => {
-    if (!draft.trim() || busy) return;
-    if (await onAdd(draft)) {
-      setDraft("");
-      setEditing(false);
-    }
+    if (!draft.trim() || disabled) return;
+    // Text typed while the rule saves is the next rule: only the sent text is cleared.
+    if (await submitRuleDraft(draftKey, draft, onAdd)) setEditing(false);
   };
   return (
     <form
@@ -212,28 +219,33 @@ function AddRuleRow({
         value={draft}
         className="min-w-0 flex-[1_1_16rem]"
         placeholder={gt`New rule`}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => setRuleDraft(draftKey, event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
           event.preventDefault();
-          setDraft("");
+          setRuleDraft(draftKey, "");
           setEditing(false);
         }}
       />
-      <div className="ms-auto flex shrink-0 items-center gap-2">
-        <Button
+      {/* Quiet text actions like the cards' header ones; they wrap under each other when narrow. */}
+      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        <button
           type="submit"
-          size="xs"
-          variant="outline"
-          disabled={busy || !draft.trim()}
+          className={cn(PAGE_LABEL_ACTION, "inline-flex items-center gap-1.5")}
+          disabled={disabled || !draft.trim()}
           aria-label={gt`Add rule`}
         >
-          {busy ? <Spinner /> : <PlusIcon />}
+          {busy ? <Spinner /> : null}
           <T>Add</T>
-        </Button>
-        <Button type="button" size="xs" variant="ghost-muted" disabled={busy} onClick={onEditAll}>
+        </button>
+        <button
+          type="button"
+          className={cn(PAGE_LABEL_ACTION, "text-end")}
+          disabled={disabled}
+          onClick={onEditAll}
+        >
           <T>Edit all rules</T>
-        </Button>
+        </button>
       </div>
     </form>
   );

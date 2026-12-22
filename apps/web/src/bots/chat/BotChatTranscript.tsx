@@ -12,6 +12,8 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 
+import { TemplateReply } from "../templates/TemplateCard";
+import { requestId } from "../templates/template";
 import { BotAvatar } from "../avatar/BotAvatar";
 import type { Bot } from "../botRoster";
 import { BOTS_THEME } from "../screen/botsTheme";
@@ -168,6 +170,24 @@ export function BotChatTranscript({
     scroller.scrollTop = scroller.scrollHeight;
   }
 
+  const request = items.findLastIndex(
+    (item) => item.kind === "message" && item.source === "you" && !!requestId(item.text),
+  );
+  const source = items[request];
+  const id = source?.kind === "message" ? requestId(source.text) : null;
+  const next = id
+    ? items.findIndex((item, i) => i > request && item.kind === "message" && item.role === "user")
+    : -1;
+  const reply = id
+    ? items.findLastIndex(
+        (item, i) =>
+          i > request &&
+          (next < 0 || i < next) &&
+          item.kind === "message" &&
+          item.role === "bot" &&
+          !item.streaming,
+      )
+    : -1;
   const last = items.at(-1);
   const showWorking = status === "ready" && working && !(last?.kind === "details" && last.running);
 
@@ -236,7 +256,11 @@ export function BotChatTranscript({
                     >
                       {item.kind === "message" ? (
                         <BotMessageBubble
-                          item={item}
+                          item={
+                            item.source === "you" && requestId(item.text)
+                              ? { ...item, text: gt`Create a copy` }
+                              : item
+                          }
                           bot={bot}
                           chatRef={chatRef}
                           cwd={bot.project.workspaceRoot}
@@ -245,6 +269,9 @@ export function BotChatTranscript({
                         <BotWorkDetails item={item} bot={bot} chatRef={chatRef} />
                       ) : (
                         <DaySeparator item={item} />
+                      )}
+                      {index === reply && id && (!working || next >= 0) && (
+                        <TemplateReply key={id} bot={bot} id={id} />
                       )}
                     </li>
                   ))}

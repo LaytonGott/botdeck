@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Bot template · BotDeck</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --page: #f4f4f5;
+        --card: #ffffff;
+        --text: #18181b;
+        --muted: #71717a;
+        --line: #e4e4e7;
+        --button: #18181b;
+        --button-text: #ffffff;
+        --soft: #f4f4f5;
+        --accent: #6d5cf0;
+        --accent-soft: rgba(109, 92, 240, 0.12);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page: #111113;
+          --card: #1f1f23;
+          --text: #f4f4f5;
+          --muted: #a1a1aa;
+          --line: rgba(255, 255, 255, 0.08);
+          --button: #f4f4f5;
+          --button-text: #18181b;
+          --soft: #2a2a30;
+          --accent: #a99cff;
+          --accent-soft: rgba(169, 156, 255, 0.16);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--page);
+        color: var(--text);
+        font:
+          15px/1.5 Inter,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 48px 16px;
+      }
+      .brand {
+        font-weight: 650;
+        font-size: 14px;
+        letter-spacing: -0.01em;
+        color: var(--muted);
+        margin-bottom: 20px;
+      }
+      main {
+        width: 100%;
+        max-width: 460px;
+        background: var(--card);
+        border-radius: 20px;
+        border: 1px solid var(--line);
+        box-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.04),
+          0 10px 32px rgba(0, 0, 0, 0.06);
+        padding: 22px 22px 20px;
+      }
+      .head {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+      }
+      .head svg {
+        flex: none;
+      }
+      h1 {
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .by {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        font-size: 13.5px;
+        color: var(--muted);
+      }
+      .badge {
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .about {
+        margin: 14px 2px;
+        color: var(--text);
+        opacity: 0.85;
+        overflow-wrap: anywhere;
+      }
+      .card {
+        border-radius: 16px;
+        border: 1px solid var(--line);
+        overflow: hidden;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 11px 16px;
+        font-size: 14.5px;
+      }
+      .row + .row {
+        border-top: 1px solid var(--line);
+      }
+      .row .label {
+        color: var(--muted);
+        min-width: 96px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-top: 16px;
+      }
+      .button {
+        display: inline-block;
+        font-size: 14px;
+        font-weight: 600;
+        padding: 8px 16px;
+        border-radius: 999px;
+        text-decoration: none;
+        background: var(--button);
+        color: var(--button-text);
+      }
+      .button.secondary {
+        background: var(--soft);
+        color: var(--text);
+      }
+      .note {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin: 12px 2px 0;
+        line-height: 1.45;
+      }
+      .status {
+        color: var(--muted);
+        padding: 12px 2px;
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="brand">BotDeck</div>
+    <main aria-live="polite">
+      <p class="status" id="status">Loading the template…</p>
+      <div id="template" hidden>
+        <div class="head">
+          <span id="avatar"></span>
+          <div>
+            <h1 id="name"></h1>
+            <div class="by" id="by"></div>
+          </div>
+        </div>
+        <p class="about" id="description"></p>
+        <div class="card" id="included"></div>
+        <div class="actions">
+          <a class="button" id="add" href="#">Add to BotDeck</a>
+          <a class="button secondary" href="https://github.com/LaytonGott/botdeck/releases"
+            >Get BotDeck</a
+          >
+        </div>
+        <p class="note">
+          Made by another BotDeck user, not by BotDeck. Once added, it can act for you on your
+          computer. Review what it includes before you add it.
+        </p>
+      </div>
+      <div class="actions" id="missingActions" hidden>
+        <a class="button secondary" href="https://github.com/LaytonGott/botdeck/releases"
+          >Get BotDeck</a
+        >
+      </div>
+    </main>
+    <script>
+      "use strict";
+      // Our own bot faces: a geometric body with two eyes that blink now and then.
+      const SHAPES = {
+        circle: ["M32 10 A22 22 0 1 1 31.99 10Z", 31],
+        squircle: [
+          "M32 10 C50 10 54 14 54 32 C54 50 50 54 32 54 C14 54 10 50 10 32 C10 14 14 10 32 10Z",
+          31,
+        ],
+        hexagon: [
+          "M28 8.3 C30.5 6.9 33.5 6.9 36 8.3 L50.5 16.7 C53 18.1 54.5 20.8 54.5 23.6 V40.4 C54.5 43.2 53 45.9 50.5 47.3 L36 55.7 C33.5 57.1 30.5 57.1 28 55.7 L13.5 47.3 C11 45.9 9.5 43.2 9.5 40.4 V23.6 C9.5 20.8 11 18.1 13.5 16.7Z",
+          32,
+        ],
+        diamond: [
+          "M27.4 8.6 C30 6 34 6 36.6 8.6 L55.4 27.4 C58 30 58 34 55.4 36.6 L36.6 55.4 C34 58 30 58 27.4 55.4 L8.6 36.6 C6 34 6 30 8.6 27.4Z",
+          32,
+        ],
+        blob: [
+          "M22 10 C31 10 33 18 40 18 C49 18 56 23 56 34 C56 47 46 55 33 55 C18 55 8 46 8 31 C8 18 13 10 22 10Z",
+          35,
+        ],
+        triangle: [
+          "M27.7 12.5 C29.6 9.2 34.4 9.2 36.3 12.5 L55.4 45.5 C57.3 48.8 54.9 53 51.1 53 H12.9 C9.1 53 6.7 48.8 8.6 45.5Z",
+          40,
+        ],
+        pill: [
+          "M32 7 C40.8 7 48 14.2 48 23 V41 C48 49.8 40.8 57 32 57 C23.2 57 16 49.8 16 41 V23 C16 14.2 23.2 7 32 7Z",
+          26,
+        ],
+        drop: [
+          "M32 7 C39 16 52 25 52 38 C52 49 43 57 32 57 C21 57 12 49 12 38 C12 25 25 16 32 7Z",
+          39,
+        ],
+        cloud: [
+          "M19 50 C11.3 50 6 44.7 6 38 C6 31.8 10.7 27 16.6 26.4 C18 18 24.6 12 33 12 C41.2 12 47.6 17.6 49 25.6 C54.6 26.8 58 31.6 58 37.6 C58 44.5 52.8 50 46 50Z",
+          35,
+        ],
+        arch: [
+          "M10 32 C10 19.8 19.8 10 32 10 C44.2 10 54 19.8 54 32 V50 C54 52.2 52.2 54 50 54 H14 C11.8 54 10 52.2 10 50Z",
+          32,
+        ],
+        shield: [
+          "M32 6 L52 13 C53.2 13.4 54 14.6 54 15.9 V30 C54 44 44 53.5 32 58 C20 53.5 10 44 10 30 V15.9 C10 14.6 10.8 13.4 12 13Z",
+          30,
+        ],
+        bubble: [
+          "M32 9 C46 9 56 17.5 56 29 C56 40.5 46 49 32 49 C29.5 49 27 48.7 24.7 48.1 L14 55 L16.3 44.6 C11 40.9 8 35.3 8 29 C8 17.5 18 9 32 9Z",
+          29,
+        ],
+        play: [
+          "M18 13.5 C18 10.4 21.4 8.5 24 10.1 L52 27.4 C54.6 29 54.6 33 52 34.6 L24 51.9 C21.4 53.5 18 51.6 18 48.5Z",
+          31,
+        ],
+      };
+      const COLORS = {
+        red: "#ef4444",
+        maroon: "#9f1d35",
+        orange: "#f97316",
+        gold: "#d9a520",
+        yellow: "#facc15",
+        lime: "#84cc16",
+        green: "#22c55e",
+        mint: "#5ee6b0",
+        teal: "#0f766e",
+        cyan: "#06b6d4",
+        blue: "#3b82f6",
+        navy: "#1e3a8a",
+        violet: "#8b5cf6",
+        lavender: "#c4b5fd",
+        fuchsia: "#d946ef",
+        pink: "#ec4899",
+        brown: "#8b5a2b",
+        black: "#18181b",
+        gray: "#8a8a94",
+        white: "#f4f4f5",
+        clear: "#c7d2fe",
+      };
+      const LIGHT = new Set(["gold", "yellow", "lime", "mint", "lavender", "white", "clear"]);
+      const EYE = "M-7 -3.6 L7 0.4 C7.4 4.4 4.5 7 0.6 7 C-4 7 -7.5 3.2 -7 -3.6Z";
+      const SVG = "http://www.w3.org/2000/svg";
+
+      function face(shape, color, size) {
+        const [d, y] = SHAPES[shape] || SHAPES.circle;
+        const svg = document.createElementNS(SVG, "svg");
+        svg.setAttribute("viewBox", "0 0 64 64");
+        svg.setAttribute("width", String(size));
+        svg.setAttribute("height", String(size));
+        svg.setAttribute("aria-hidden", "true");
+        const body = document.createElementNS(SVG, "path");
+        body.setAttribute("d", d);
+        body.setAttribute("fill", COLORS[color] || COLORS.violet);
+        svg.append(body);
+        const eyes = document.createElementNS(SVG, "g");
+        eyes.style.transformOrigin = "32px " + y + "px";
+        const ink = LIGHT.has(color) ? "#18181b" : "#ffffff";
+        for (const side of [-1, 1]) {
+          const eye = document.createElementNS(SVG, "path");
+          eye.setAttribute("d", EYE);
+          eye.setAttribute("fill", ink);
+          eye.setAttribute(
+            "transform",
+            "translate(" + (32 + side * 7.5) + " " + y + ") scale(" + side * 0.68 + " 0.68)",
+          );
+          eyes.append(eye);
+        }
+        svg.append(eyes);
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          const blink = () => {
+            eyes.animate(
+              [{ transform: "scaleY(1)" }, { transform: "scaleY(0)" }, { transform: "scaleY(1)" }],
+              150,
+            );
+            setTimeout(blink, 3000 + Math.random() * 4000);
+          };
+          setTimeout(blink, 1500);
+        }
+        return svg;
+      }
+
+      function plural(count, one, many) {
+        return count + " " + (count === 1 ? one : many);
+      }
+
+      function row(label, value) {
+        const element = document.createElement("div");
+        element.className = "row";
+        const name = document.createElement("span");
+        name.className = "label";
+        name.textContent = label;
+        const text = document.createElement("span");
+        text.textContent = value;
+        element.append(name, text);
+        return element;
+      }
+
+      function show(message) {
+        document.getElementById("status").textContent = message;
+        document.getElementById("status").hidden = false;
+        document.getElementById("template").hidden = true;
+        document.getElementById("missingActions").hidden = false;
+        document.title = "Bot template · BotDeck";
+      }
+
+      function render(template, gistId, owner) {
+        const includes = template.includes || {};
+        const skills = Array.isArray(includes.skills) ? includes.skills : [];
+        const routines = Array.isArray(includes.routines) ? includes.routines : [];
+        const apps = Array.isArray(includes.apps) ? includes.apps.map(String) : [];
+        const memories = Number.isInteger(includes.memories) ? includes.memories : 0;
+        const name = String(template.name || "Bot");
+        // Only GitHub's own answer counts: anyone can write any author into the template file.
+        const author = owner;
+        const avatar = template.avatar || {};
+
+        document.title = name + " · BotDeck bot template";
+        document.getElementById("avatar").replaceChildren(face(avatar.shape, avatar.color, 56));
+        document.getElementById("name").textContent = name;
+        const by = document.getElementById("by");
+        by.replaceChildren();
+        if (author) {
+          const text = document.createElement("span");
+          text.textContent = "by @" + author;
+          by.append(text);
+          if (author.toLowerCase() === "laytongott") {
+            const badge = document.createElement("span");
+            badge.className = "badge";
+            badge.textContent = "Official";
+            by.append(badge);
+          }
+        }
+        document.getElementById("description").textContent = String(template.description || "");
+        const parts = ["Instructions"];
+        if (skills.length) parts.push(plural(skills.length, "skill", "skills"));
+        if (routines.length) parts.push(plural(routines.length, "routine", "routines"));
+        if (memories) parts.push(plural(memories, "memory", "memories"));
+        const included = document.getElementById("included");
+        included.replaceChildren(row("Includes", parts.join(", ")));
+        if (skills.length) included.append(row("Skills", skills.map(String).join(", ")));
+        if (routines.length) included.append(row("Routines", routines.map(String).join(", ")));
+        included.append(row("Connects to", apps.length ? apps.join(", ") : "No apps"));
+        document.getElementById("add").href = "botdeck://template/" + gistId;
+        document.getElementById("status").hidden = true;
+        document.getElementById("missingActions").hidden = true;
+        document.getElementById("template").hidden = false;
+      }
+
+      async function load() {
+        const gistId = location.hash.slice(1);
+        if (!/^[A-Za-z0-9]{1,64}$/.test(gistId)) {
+          show("This link has no template in it.");
+          return;
+        }
+        show("Loading the template…");
+        document.getElementById("missingActions").hidden = true;
+        let response;
+        try {
+          response = await fetch("https://api.github.com/gists/" + gistId, {
+            headers: { Accept: "application/vnd.github+json" },
+          });
+        } catch {
+          show("Could not reach GitHub. Check your connection and reload the page.");
+          return;
+        }
+        if (response.status === 404) {
+          show("This template is no longer available.");
+          return;
+        }
+        if (!response.ok) {
+          show("Could not load the template right now. Try again in a moment.");
+          return;
+        }
+        try {
+          const gist = await response.json();
+          const file = gist.files && gist.files["template.json"];
+          const template = JSON.parse(file && file.content);
+          if (!template || template.schema !== 1 || typeof template.name !== "string")
+            throw new Error("Not a template");
+          const owner = gist.owner && typeof gist.owner.login === "string" ? gist.owner.login : "";
+          render(template, gistId, owner);
+        } catch {
+          show("This template is no longer available.");
+        }
+      }
+
+      addEventListener("hashchange", load);
+      load();
+    </script>
+  </body>
+</html>

@@ -14,6 +14,9 @@ export interface BotRoutine {
   readonly nextRunAt: string | null;
   readonly schedule: ScheduledTask["schedule"];
   readonly lastRunStatus: ScheduledTask["lastRunStatus"];
+  readonly lastRunError: string | null;
+  /** Why the server will not run it, whatever `enabled` says. */
+  readonly blockedByPolicy: string | null;
 }
 
 export interface BotRoutinesState {
@@ -62,6 +65,8 @@ export function useBotRoutines(bot: Pick<Bot, "ref" | "chatRef">): BotRoutinesSt
         nextRunAt: task.nextRunAt,
         schedule: task.schedule,
         lastRunStatus: task.lastRunStatus,
+        lastRunError: task.lastRunError,
+        blockedByPolicy: task.blockedByPolicy ?? null,
       })),
     enabledCount: enabledRoutineCount(tasks, threadId),
     timeZone: query.data?.timeZone,

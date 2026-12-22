@@ -3,7 +3,8 @@ import { Option, Schema } from "effect";
 
 import type { BotAvatarSpec } from "../botManifest";
 import type { Bot } from "../botRoster";
-import { EMPTY_RULES_BULLET, fillTemplate } from "../botTemplate";
+import { fillTemplate } from "../botTemplate";
+import { fencedLines, parseRules } from "../details/knowledge/agentsLists";
 
 export interface EditableBotValues {
   readonly name: string;
@@ -14,36 +15,9 @@ export interface EditableBotValues {
   readonly avatar: BotAvatarSpec | null;
 }
 
-const RULE_BULLET = /^\s*(?:[-*+]|\d+[.)])\s+(.*?)\s*$/;
-
+/** The rules under "## Your rules", one per line, read the way the Rules card reads them. */
 export function rulesFromAgentsFile(agentsText: string | null): string {
-  const lines = agentsText?.split(/\r?\n/) ?? [];
-  const heading = lines.findIndex((line) => line.trimEnd() === "## Your rules");
-  if (heading === -1) return "";
-
-  const rules: string[] = [];
-  let open = false;
-  let afterBlank = false;
-  for (const line of lines.slice(heading + 1)) {
-    if (/^#{1,2}\s/.test(line)) break;
-    const text = line.trim();
-    if (!text) {
-      afterBlank = true;
-      continue;
-    }
-    const bullet = RULE_BULLET.exec(line);
-    if (bullet) {
-      open = text !== EMPTY_RULES_BULLET && bullet[1]!.length > 0;
-      if (open) rules.push(bullet[1]!);
-    } else if (open && (!afterBlank || /^\s/.test(line))) {
-      // Wrapped or indented continuation text belongs to the rule above it.
-      rules[rules.length - 1] += ` ${text}`;
-    } else {
-      open = false;
-    }
-    afterBlank = false;
-  }
-  return rules.join("\n");
+  return parseRules(agentsText).join("\n");
 }
 
 const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
@@ -76,34 +50,43 @@ interface AgentsSection {
   readonly text: string;
 }
 
-/** Splits instructions at `## ` headings, ignoring headings inside fenced code blocks. */
+/**
+ * Splits instructions at `## ` headings, ignoring headings inside fenced code blocks, which are
+ * found the same way the Knowledge cards find them.
+ */
 function agentsSections(text: string): AgentsSection[] {
   const sections: { heading: string | null; lines: string[] }[] = [{ heading: null, lines: [] }];
-  let fence: string | null = null;
-  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
-    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (marker) {
-      const [, run, rest] = marker as unknown as [string, string, string];
-      if (fence === null) fence = run;
-      // Only a bare run of the same character, at least as long, closes the block.
-      else if (run[0] === fence[0] && run.length >= fence.length && rest.trim() === "")
-        fence = null;
-    }
-    if (fence === null && /^##\s/.test(line)) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const fenced = fencedLines(lines);
+  lines.forEach((line, index) => {
+    if (!fenced[index] && /^##\s/.test(line)) {
       sections.push({ heading: line.trim(), lines: [line] });
     } else {
       sections.at(-1)!.lines.push(line);
     }
-  }
+  });
   return sections.map(({ heading, lines }) => ({ heading, text: lines.join("\n").trim() }));
 }
 
+/** Each fenced code block in a section's text, its fence lines included. */
+function fencedBlocks(text: string): string[] {
+  const lines = text.split("\n");
+  const fenced = fencedLines(lines);
+  const blocks: string[][] = [];
+  lines.forEach((line, index) => {
+    if (!fenced[index]) return;
+    if (index > 0 && fenced[index - 1]) blocks.at(-1)!.push(line);
+    else blocks.push([line]);
+  });
+  return blocks.map((block) => block.join("\n"));
+}
+
 /**
- * The regenerated instructions plus every `## ` section the bot's current AGENTS.md has
- * that the template does not, each kept after the template section it followed. Without
- * this, saving a name or avatar would delete instructions a bot or the user wrote by hand.
+ * The regenerated instructions plus every hand-written `## ` section of the current AGENTS.md,
+ * each after the template section it followed, and every fenced example added inside a template
+ * section, at its end. Fences `previous` wrote (the old description's) are not kept.
  */
-function keepCustomSections(generated: string, current: string | null): string {
+function keepCustomSections(generated: string, current: string | null, previous: string): string {
   if (!current) return generated;
   const fresh = agentsSections(generated);
   // Headings are matched by occurrence, so a hand-written section that repeats a template
@@ -118,21 +101,34 @@ function keepCustomSections(generated: string, current: string | null): string {
     });
   };
   const freshKeyed = keyed(fresh);
+  const written = new Map(
+    keyed(agentsSections(previous)).map(({ section, key }) => [key, fencedBlocks(section.text)]),
+  );
   const known = new Set(freshKeyed.flatMap(({ key }) => (key ? [key] : [])));
   const extras = new Map<string | null, AgentsSection[]>();
+  const examples = new Map<string | null, string[]>();
   let anchor: string | null = null;
   for (const { section, key } of keyed(agentsSections(current))) {
-    if (key === null) continue;
-    if (known.has(key)) {
+    if (key === null || known.has(key)) {
       anchor = key;
+      const template = [...(written.get(key) ?? [])];
+      const kept = fencedBlocks(section.text).filter((block) => {
+        const index = template.indexOf(block);
+        if (index === -1) return true;
+        template.splice(index, 1);
+        return false;
+      });
+      if (kept.length > 0) examples.set(key, kept);
     } else {
       extras.set(anchor, [...(extras.get(anchor) ?? []), section]);
     }
   }
-  if (extras.size === 0) return generated;
+  if (extras.size === 0 && examples.size === 0) return generated;
   const blocks: string[] = [];
   for (const { section, key } of freshKeyed) {
-    if (section.text) blocks.push(section.text);
+    const kept = (examples.get(key) ?? []).filter((block) => !section.text.includes(block));
+    const text = [section.text, ...kept].filter(Boolean).join("\n\n");
+    if (text) blocks.push(text);
     // Sections that came before any template heading go right after the preamble.
     for (const extra of extras.get(key) ?? []) blocks.push(extra.text);
   }
@@ -158,6 +154,7 @@ export function buildEditBotWrites(
   const agents = keepCustomSections(
     fillTemplate({ ...updated, rules })["AGENTS.md"]!,
     currentAgents,
+    fillTemplate({ ...manifest, rules })["AGENTS.md"]!,
   );
   return [
     { relativePath: "AGENTS.md", contents: agents },

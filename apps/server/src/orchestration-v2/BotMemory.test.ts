@@ -76,9 +76,29 @@ it.effect("retrieves paraphrases outside the recent window with source IDs", () 
       ] as const;
       for (const [index, [, body]] of examples.entries()) yield* put(index + 1, body);
       yield* fill(20, 120);
+      for (let i = 121; i <= 150; i++) yield* put(i, "update prefix career automatic");
       for (const [index, [prompt]] of examples.entries()) {
         const packet = yield* recall({ prompt });
         assert.include(packet, '"message":"msg-' + (index + 1) + '"', prompt);
+      }
+    }),
+  ),
+);
+
+it.effect("finds old short aliases behind newer substring matches", () =>
+  isolated(
+    Effect.gen(function* () {
+      const { put, recall } = yield* fixtures;
+      yield* put(1, "My car is at the shop");
+      yield* put(2, "Fix the faucet");
+      for (let i = 3; i <= 125; i++) yield* put(i, "career prefix automatic");
+      for (const [prompt, fact] of [
+        ["automobile", "at the shop"],
+        ["repair", "faucet"],
+      ] as const) {
+        const packet = yield* recall({ prompt });
+        assert.include(packet, fact);
+        assert.notInclude(packet, "career");
       }
     }),
   ),

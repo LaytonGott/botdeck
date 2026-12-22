@@ -7,6 +7,7 @@ import {
   CircleXIcon,
   EllipsisIcon,
   FileJsonIcon,
+  InfoIcon,
   MinusIcon,
   PlusIcon,
   SearchIcon,
@@ -1473,16 +1474,24 @@ function KeybindingsGroupsSkeleton() {
   );
 }
 
+/** A quiet "Browser limits" label; its tooltip says what the browser keeps for itself. */
 function BrowserKeybindingNotice() {
   const gt = useGT();
   const message = gt`The browser may claim some shortcuts first. The desktop app receives them all.`;
+  const label = gt`Browser limits`;
   return (
     <Tooltip>
       <TooltipTrigger
         delay={200}
         render={
-          <Button size="icon-micro" variant="ghost-muted" aria-label={message}>
-            <TriangleAlertIcon className="size-3.5 text-warning" />
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            aria-label={`${label}. ${message}`}
+            data-testid="browser-keybinding-notice"
+          >
+            <InfoIcon />
+            {label}
           </Button>
         }
       />
@@ -1701,11 +1710,10 @@ export function KeybindingsSettingsPanel() {
       <SettingsSection
         {...searchableSetting("keybindings")}
         hideTitle={foldScope}
-        headerAction={!foldScope && !isElectron ? <BrowserKeybindingNotice /> : null}
+        headerAction={isElectron ? null : <BrowserKeybindingNotice />}
       >
         <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
           <KeybindingsSearchInput query={query} onChange={setQuery} inputRef={searchInputRef} />
-          {foldScope && !isElectron ? <BrowserKeybindingNotice /> : null}
           <Button
             type="button"
             variant="outline"

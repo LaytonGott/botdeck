@@ -63,6 +63,8 @@ it("lists the bot chat's routines and counts only its enabled tasks", () => {
         nextRunAt: enabled.nextRunAt,
         schedule: enabled.schedule,
         lastRunStatus: enabled.lastRunStatus,
+        lastRunError: null,
+        blockedByPolicy: null,
       },
       {
         taskId: paused.id,
@@ -71,6 +73,8 @@ it("lists the bot chat's routines and counts only its enabled tasks", () => {
         nextRunAt: null,
         schedule: paused.schedule,
         lastRunStatus: paused.lastRunStatus,
+        lastRunError: null,
+        blockedByPolicy: null,
       },
     ],
     enabledCount: 1,

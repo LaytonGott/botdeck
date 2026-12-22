@@ -17,7 +17,7 @@ const GROUPS: readonly EnvironmentGroupId[] = ["skills", "rules", "tools"];
 
 /**
  * What the bot works with beyond its instructions: skills and modes, rules and data, tools and
- * scripts. Skills & modes always shows, since skills are added from its page; the other rows are
+ * scripts. Skill and mode files always shows, since skills are added from its page; the other rows are
  * left out while empty.
  */
 export function EnvironmentCard({
@@ -46,7 +46,11 @@ export function EnvironmentCard({
     return files ?? fromGitHub ?? gt`None yet`;
   };
   return (
-    <BotSection label={<T>Skills and files</T>} testId="bot-environment-card" className="px-4 py-1">
+    <BotSection
+      label={<T context="the files in a bot's folder">Files</T>}
+      testId="bot-environment-card"
+      className="px-4 py-1"
+    >
       {rows.map(({ group, count }) => (
         <BotDetailRow
           key={group}

@@ -81,6 +81,7 @@ export async function setNewBotSkill(
     return { ok: true };
   }
   const read = await readSkillPackage(folder, name);
+  if (!read.ok && read.error === "unsupported-files") return read;
   if (!read.ok) return failed(read.error === "missing" ? "read-failed" : read.error);
   // A skill new bots would get only in part is not offered to them at all.
   const whole = checkSkillCopy(read.skill);

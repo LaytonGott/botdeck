@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag on bot-mode for a draft (use a non-v test tag to avoid automatic publication)
+        description: Existing tag on bot-mode to build a draft release from
         required: false
         type: string
 
@@ -111,10 +111,11 @@ jobs:
             artifacts/mac-arm64/latest-mac.yml artifacts/mac-x64/latest-mac.yml release/latest-mac.yml
           cp artifacts/win-x64/{latest.yml,*.exe,*.blockmap} release/
           cp artifacts/mac-{arm64,x64}/*.{dmg,zip,blockmap} release/
-      - name: Publish tagged builds or prepare a manual draft
+      # Always a draft: the app installs only files signed with the BotDeck update key, which never
+      # touches GitHub. Sign with scripts/sign-botdeck-release.ts, then publish (see the README).
+      - name: Prepare a draft release to sign
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          args=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then args+=(--draft); fi
-          gh release create "$TAG" --verify-tag --title "BotDeck $TAG" --generate-notes "${args[@]}" release/*
+          gh release create "$TAG" --verify-tag --title "BotDeck $TAG" --generate-notes --draft release/*
+          echo "Draft $TAG is ready. Sign it with scripts/sign-botdeck-release.ts, then publish it." >> "$GITHUB_STEP_SUMMARY"

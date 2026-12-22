@@ -13,12 +13,12 @@ import type { Bot } from "../botRoster";
 import { makeBot, makeScheduledTask } from "../testing/fixtures";
 import { ChatLookupHarness, chatLookups } from "../chat/chatLookupFixture";
 import { RoutinesCard } from "./RoutinesCard";
-import { routineScheduleLabel } from "./routineSchedule";
+import { routineScheduleCompactLabel, routineScheduleLabel } from "./routineSchedule";
 
 type TasksResult = AsyncResult.AsyncResult<{ tasks: ReadonlyArray<ScheduledTask> }, unknown>;
 
 const NOW = new Date("2026-12-04T10:00:00.000Z");
-const SCREENSHOTS = "../../../../../.t3/screenshots/bot-fj71/routines";
+const SCREENSHOTS = "../../../../../.t3/screenshots/bot-82j3/routines";
 
 const state = vi.hoisted(() => ({
   result: null as unknown,
@@ -160,7 +160,17 @@ describe("RoutinesCard", () => {
     );
     const schedule = routineScheduleLabel(RECAP.schedule, "locale", undefined, RECAP.nextRunAt, m);
     expect(schedule).toMatch(/^Every day at /);
-    await expect.element(row.getByText(schedule, { exact: true })).toBeVisible();
+    const short = routineScheduleCompactLabel(
+      RECAP.schedule,
+      "locale",
+      undefined,
+      RECAP.nextRunAt,
+      m,
+    );
+    expect(short).toMatch(/^Daily /);
+    // The row gives the short form; its name for screen readers keeps the full one.
+    await expect.element(row.getByText(short, { exact: true })).toBeVisible();
+    await expect.element(row).toHaveAccessibleName(`Daily recap, ${schedule}`);
     await expect.element(card.getByText("Other thread routine")).not.toBeInTheDocument();
     // No switch and no routine text box on the page: both sit behind the row and Add.
     await expect.element(card.getByRole("switch")).not.toBeInTheDocument();
@@ -187,6 +197,90 @@ describe("RoutinesCard", () => {
         input: { id: RECAP.id },
       }),
     );
+  });
+
+  it.each([
+    {
+      name: "a failed run, with its error",
+      task: { lastRunStatus: "failed", lastRunError: "The chat was archived." },
+      status: "Last run failed: The chat was archived.",
+      alert: true,
+    },
+    {
+      name: "a failed run without an error",
+      task: { lastRunStatus: "failed", lastRunError: null },
+      status: "Last run failed",
+      alert: true,
+    },
+    {
+      name: "an active run",
+      task: { lastRunStatus: "running" },
+      status: "Running now",
+      alert: false,
+    },
+    {
+      name: "a policy block, over a failed run",
+      task: {
+        lastRunStatus: "failed",
+        lastRunError: "Boom",
+        blockedByPolicy: "Acme turns off scheduled runs.",
+      },
+      status: "Acme turns off scheduled runs.",
+      alert: true,
+    },
+    { name: "a paused routine", task: { enabled: false }, status: "Paused", alert: false },
+  ] as const)(
+    "shows the full schedule and $name in the row's menu",
+    async ({ task, status, alert }) => {
+      using _state = scoped(tasks({ ...RECAP, ...task }));
+      await using screen = await renderCard();
+
+      await screen.getByTestId("bot-routine-row").click();
+      const menuStatus = page.getByTestId("bot-routine-menu-status");
+      await expect.element(menuStatus).toBeVisible();
+      const lines = [...menuStatus.element().children];
+      expect(lines.map((line) => line.textContent)).toEqual([
+        routineScheduleLabel(RECAP.schedule, "locale", undefined, RECAP.nextRunAt, m),
+        status,
+      ]);
+      expect(lines[1]!.className.includes("text-destructive-foreground")).toBe(alert);
+      await expect.element(page.getByRole("menuitem", { name: "Edit routine" })).toBeVisible();
+    },
+  );
+
+  it("shows only the full schedule in the menu of a routine that runs fine", async () => {
+    using _state = scoped(tasks({ ...RECAP, lastRunStatus: "succeeded" }));
+    await using screen = await renderCard();
+
+    await screen.getByTestId("bot-routine-row").click();
+    const menuStatus = page.getByTestId("bot-routine-menu-status");
+    await expect.element(menuStatus).toBeVisible();
+    expect(menuStatus.element().children).toHaveLength(1);
+    await screenshotBothThemes("menu-status");
+  });
+
+  it("keeps the name whole and cuts the schedule first in a narrow row", async () => {
+    using _state = scoped(
+      tasks(
+        routine(1, {
+          prompt: "[Routine: Morning source check] Go.",
+          schedule: { type: "fixed_time", timeOfDay: "08:00", weekdays: [1, 2, 3, 4, 5] },
+        }),
+      ),
+    );
+    await page.viewport(320, 400);
+    await using screen = await render(<RoutinesCard bot={SCOUT} />, {
+      container: Object.assign(document.createElement("div"), {
+        className: "h-dvh w-60 bg-background p-4 text-foreground",
+      }),
+    });
+
+    const name = screen.getByText("Morning source check", { exact: true }).element() as HTMLElement;
+    await expect.element(page.elementLocator(name)).toBeVisible();
+    const row = screen.getByTestId("bot-routine-row").element();
+    const schedule = row.lastElementChild as HTMLElement;
+    expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+    expect(schedule.scrollWidth).toBeGreaterThan(schedule.clientWidth);
   });
 
   it("says Paused for a routine that is off, and offers Resume", async () => {
@@ -238,6 +332,9 @@ describe("RoutinesCard", () => {
     await using screen = await renderCard();
 
     await expect.element(screen.getByText("No routines yet")).toBeVisible();
+    await expect
+      .element(screen.getByText("Add one to have Scout do something on a schedule."))
+      .toBeVisible();
     await screen.getByRole("button", { name: "Add a routine" }).click();
     const dialog = page.getByRole("dialog", { name: "Add a routine" });
     await expect.element(dialog).toBeVisible();
@@ -303,11 +400,13 @@ describe("RoutinesCard", () => {
     },
   );
 
-  it("words a weekly routine as every week", async () => {
+  it("words a weekly routine as weekly", async () => {
     using _state = scoped(tasks(routine(1, { schedule: WEEKLY })));
     await using screen = await renderCard();
 
-    await expect.element(screen.getByText(/^Every week/)).toBeVisible();
+    await expect
+      .element(screen.getByTestId("bot-routine-row").getByText("Weekly", { exact: true }))
+      .toBeVisible();
     expect(screen.container.textContent).not.toContain("10080");
   });
 
@@ -341,6 +440,19 @@ describe("RoutinesCard", () => {
           prompt: "[Routine: Weekly inbox sweep] Tidy.",
           enabled: false,
           schedule: WEEKLY,
+        }),
+      ),
+    },
+    {
+      name: "two-routines",
+      result: tasks(
+        routine(1, {
+          prompt: "[Routine: Morning source check] Go.",
+          schedule: { type: "fixed_time", timeOfDay: "08:00", weekdays: [1, 2, 3, 4, 5] },
+        }),
+        routine(2, {
+          prompt: "[Routine: Friday wrap-up] Go.",
+          schedule: { type: "fixed_time", timeOfDay: "17:00", weekdays: [5] },
         }),
       ),
     },

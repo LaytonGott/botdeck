@@ -142,6 +142,33 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("ends a remote request once when this host can only use the Releases page", () => {
+    const harness = makeHarness({ manualOnly: true });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, request("req-manual"));
+        yield* settle;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+        yield* TestClock.adjust(Duration.seconds(5));
+        yield* settle;
+
+        const terminals = terminalReports(reports);
+        assert.equal(terminals.length, 1);
+        assert.equal(terminals[0]?.requestId, "req-manual");
+        assert.equal(terminals[0]?.outcome, "failed");
+        assert.equal(
+          terminals[0]?.reason,
+          "BotDeck 1.2.4 is on the Releases page. Download it from https://github.com/LaytonGott/botdeck/releases",
+        );
+        // Download is the only path that opens the host's browser.
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

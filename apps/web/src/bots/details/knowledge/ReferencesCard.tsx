@@ -28,7 +28,12 @@ import {
   withReferenceRemoved,
 } from "./agentsLists";
 import { oneLine } from "./botSkills";
-import { addReferenceFile, type AgentsChangeResult, MAX_REFERENCE_BYTES } from "./knowledgeActions";
+import {
+  addReferenceFile,
+  type AgentsChangeResult,
+  MAX_REFERENCE_BYTES,
+  referenceFileText,
+} from "./knowledgeActions";
 import { KnowledgeSkeletons } from "./knowledgeParts";
 import { agentsErrorText } from "./RulesCard";
 import { type BotFolders, saveAgentsChange, useAgentsText } from "./useBotKnowledge";
@@ -61,9 +66,12 @@ export function ReferencesCard({
   const [linkOpen, setLinkOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** A file whose copy stopped before anything was written, offered again with Try again. */
+  const [retryFile, setRetryFile] = useState<File | null>(null);
 
   const finish = (result: AgentsChangeResult) => {
     setBusy(false);
+    setRetryFile(null);
     setError(agentsErrorText(gt, result));
     return result;
   };
@@ -76,18 +84,35 @@ export function ReferencesCard({
     );
   };
   const addFile = async (file: File) => {
+    setRetryFile(null);
     if (file.size > MAX_REFERENCE_BYTES) {
       setError(gt`That file is over 1 MB. Add a link to it instead.`);
       return;
     }
-    const text = await file.text();
-    if (text.includes("\u0000")) {
+    const read = await referenceFileText(file);
+    if (read === "binary") {
       setError(gt`Only text files can be added for now.`);
       return;
     }
+    if (read === "not-utf8") {
+      setError(
+        gt`That file is not saved as UTF-8 text, so it was not added. Save it as UTF-8 or add a link to it instead.`,
+      );
+      return;
+    }
     setBusy(true);
-    const result = await addReferenceFile(folders.folder, { name: file.name, text }, file.name);
+    const result = await addReferenceFile(
+      folders.folder,
+      { name: file.name, text: read.text },
+      file.name,
+    );
     refreshAgentsFile(bot.project);
+    if (result === "names-unchecked") {
+      setBusy(false);
+      setError(gt`Could not reach the bot's folder, so the file was not added.`);
+      setRetryFile(file);
+      return;
+    }
     finish(result);
   };
 
@@ -160,9 +185,21 @@ export function ReferencesCard({
         }}
       />
       {error ? (
-        <p role="alert" className="mx-1 mt-2 text-xs text-destructive-foreground">
-          {error}
-        </p>
+        <div className="mx-1 mt-2 flex min-w-0 flex-col items-start gap-2">
+          <p role="alert" className="wrap-anywhere text-xs text-destructive-foreground">
+            {error}
+          </p>
+          {retryFile ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void addFile(retryFile)}
+            >
+              <T>Try again</T>
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       <AddLinkDialog
         open={linkOpen}

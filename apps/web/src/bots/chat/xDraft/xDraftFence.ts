@@ -104,7 +104,7 @@ export type XDraftCardMessage =
   | { kind: "exemplar"; run: string }
   | { kind: "revise"; run: string; note: string };
 
-const RUN_REF = "([a-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,120})";
+const RUN_REF = "([a-z0-9_-]{1,40}/[A-Za-z0-9_-]{1,120})";
 const FINAL_MESSAGE = new RegExp(`^Save final for run ${RUN_REF}(?: \\(revision (\\d+)\\))?$`);
 const EXEMPLAR_MESSAGE = new RegExp(`^Save run ${RUN_REF} as an exemplar$`);
 const REVISE_MESSAGE = new RegExp(`^Revise run ${RUN_REF} from the card: ([\\s\\S]+)$`);

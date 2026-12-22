@@ -1,3 +1,4 @@
+import { syncAppIcon } from "../branding/appIcon";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -318,15 +319,45 @@ it("updates the archived chat count on General", async () => {
   }
 });
 
-it("places New routine directly above the first card", async () => {
+/** The page heading and the action at the end of its row. */
+function headingRow(name: string) {
+  const heading = [...content().querySelectorAll("h2:not(.sr-only)")].find(
+    (element) => element.textContent === name,
+  )!;
+  return { heading: heading.getBoundingClientRect(), row: heading.parentElement! };
+}
+
+it("puts New routine at the end of the Routines heading's row, over the first card", async () => {
   await using _app = await openSettings("/settings/scheduled-tasks");
   const task = page.getByText("Daily recap", { exact: true });
   await expect.element(task).toBeVisible();
-  const card = task.element().closest('[data-slot="settings-group"]')!;
+  const card = task.element().closest('[data-slot="settings-group"]')!.getBoundingClientRect();
+  const { heading, row } = headingRow("Routines");
   const button = page.getByRole("button", { name: "New routine" }).element();
-  const gap = card.getBoundingClientRect().top - button.getBoundingClientRect().bottom;
-  expect(gap).toBeGreaterThanOrEqual(0);
-  expect(gap).toBeLessThanOrEqual(8);
+  expect(row.contains(button)).toBe(true);
+  const box = button.getBoundingClientRect();
+  // On the title row, vertically centred on the heading, and right-aligned with the cards.
+  expect(Math.abs((box.top + box.bottom) / 2 - (heading.top + heading.bottom) / 2)).toBeLessThan(2);
+  expect(box.left).toBeGreaterThan(heading.right);
+  expect(Math.abs(box.right - card.right)).toBeLessThanOrEqual(24);
+  expect(box.bottom).toBeLessThanOrEqual(card.top);
+});
+
+it("names the browser's shortcut limits in a quiet label beside the Keybindings heading", async () => {
+  await using _app = await openSettings("/settings/keybindings");
+  await expect.element(page.getByRole("searchbox", { name: "Search keybindings" })).toBeVisible();
+  const notice = page.getByTestId("browser-keybinding-notice");
+  await expect.element(notice).toHaveTextContent("Browser limits");
+  await expect
+    .element(notice)
+    .toHaveAccessibleName(
+      "Browser limits. The browser may claim some shortcuts first. The desktop app receives them all.",
+    );
+  expect(notice.element().querySelector(".lucide-info")).not.toBeNull();
+  expect(notice.element().querySelector(".text-warning")).toBeNull();
+  expect(headingRow("Keybindings").row.contains(notice.element())).toBe(true);
+  // Only once: not also in the search row.
+  expect(document.querySelectorAll("[data-testid='browser-keybinding-notice']")).toHaveLength(1);
 });
 
 it("describes one machine and groups the unsupported cleanup notice in a card", async () => {
@@ -337,6 +368,16 @@ it("describes one machine and groups the unsupported cleanup notice in a card", 
   expect(
     notice.element().closest('[data-slot="settings-group"]')?.classList.contains("border"),
   ).toBe(true);
+  // Lined up and sized like a row's description.
+  const title = [...content().querySelectorAll('[data-slot="settings-row"] h3')].find(
+    (heading) => heading.parentElement?.nextElementSibling?.tagName === "P",
+  )!;
+  const description = title.parentElement!.nextElementSibling!;
+  const textStart =
+    notice.element().getBoundingClientRect().left +
+    Number.parseFloat(getComputedStyle(notice.element()).paddingLeft);
+  expect(textStart).toBeCloseTo(title.getBoundingClientRect().left, 0);
+  expect(getComputedStyle(notice.element()).fontSize).toBe(getComputedStyle(description).fontSize);
 });
 
 it("shows Keybindings only once and keeps Notifications under General", async () => {
@@ -609,5 +650,49 @@ it.runIf(SCREENSHOTS)("screenshots the settings pages in both themes", async () 
       await page.screenshot({ path: `${SCREENSHOT_DIR}/settings-${name}-${theme}.png` });
     }
     await setTheme("light");
+  }
+});
+
+it("changes the app icon in Appearance and restores the saved color on startup", async () => {
+  const link = document.createElement("link");
+  link.rel = "icon";
+  document.head.prepend(link);
+  const setAppIcon = vi.fn(async () => {});
+  vi.stubGlobal("desktopBridge", { setAppIcon });
+  let stop = syncAppIcon();
+  try {
+    vi.unstubAllGlobals();
+    await using _app = await openSettings("/settings/appearance");
+    vi.stubGlobal("desktopBridge", { setAppIcon });
+    const group = page.getByRole("group", { name: "App icon" });
+    await expect
+      .element(group.getByRole("button", { name: "Violet" }))
+      .toHaveAttribute("aria-pressed", "true");
+    for (const name of ["Violet", "Orange", "Blue", "Mint", "Magenta", "Red", "Gold", "Cyan"]) {
+      const button = group.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect.element(button).toHaveAttribute("aria-pressed", "true");
+      const color = name.toLowerCase();
+      expect(setAppIcon).toHaveBeenLastCalledWith(color);
+      expect(link.href).toContain("/botdeck-" + color + ".png");
+      expect(group.element().querySelector("img")?.src).toBe(link.href);
+      if (SCREENSHOTS && (name === "Violet" || name === "Cyan")) {
+        for (const theme of ["light", "dark"] as const) {
+          await setTheme(theme);
+          await page.screenshot({
+            path: `../../../../../.t3/screenshots/bot-tjwg/${color}-${theme}.png`,
+          });
+        }
+      }
+    }
+    stop();
+    setAppIcon.mockClear();
+    stop = syncAppIcon();
+    expect(setAppIcon).toHaveBeenCalledWith("cyan");
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+    localStorage.removeItem("botdeck:app-icon");
+    link.remove();
   }
 });

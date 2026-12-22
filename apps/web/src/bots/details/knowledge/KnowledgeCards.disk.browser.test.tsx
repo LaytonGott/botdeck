@@ -191,7 +191,7 @@ describe("Knowledge cards on disk", () => {
     await using ctx = await setup();
     await using _screen = await render(<BotDetailsPanel bot={ctx.scout} onClose={() => {}} />);
 
-    await expect.element(page.getByText("Plus 1 built-in skill every bot has.")).toBeVisible();
+    await expect.element(page.getByText("Plus 2 built-in skills every bot has.")).toBeVisible();
     await page.getByRole("button", { name: "+ Add rule" }).click();
     await page.getByRole("textbox", { name: "New rule" }).fill("Ask before posting anything.");
     await page.getByRole("button", { name: "Add rule", exact: true }).click();

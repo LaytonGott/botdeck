@@ -284,6 +284,39 @@ describe("AddRoutineForm", () => {
     expect(state.startTurn).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a newer Add open with its draft when an earlier send finishes late", async () => {
+    using _state = scoped([RECAP]);
+    const first = Promise.withResolvers<unknown>();
+    state.startTurn.mockReturnValueOnce(first.promise);
+    await using screen = await render(<RoutinesCard bot={SCOUT} />, { container: column() });
+
+    const dialog = page.getByRole("dialog", { name: "Add a routine" });
+    await screen.getByRole("button", { name: "Add a routine" }).click();
+    await dialog.getByRole("textbox", { name: "Ask the bot" }).fill(ROUTINE);
+    await dialog.getByRole("button", { name: "Ask Scout" }).click();
+    await expect.element(dialog.getByRole("button", { name: "Ask Scout" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Add a routine" }).click();
+    const field = dialog.getByRole("textbox", { name: "Ask the bot" });
+    await field.fill("Every Monday at 8am, plan the week");
+    first.resolve(AsyncResult.success(undefined));
+
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "success", title: "Sent to Scout" }),
+      ),
+    );
+    await expect.element(dialog).toBeVisible();
+    await expect.element(field).toHaveValue("Every Monday at 8am, plan the week");
+    expect(state.startTurn).toHaveBeenCalledTimes(1);
+
+    await dialog.getByRole("button", { name: "Ask Scout" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(state.startTurn).toHaveBeenCalledTimes(2);
+  });
+
   it("scrolls long text in whole lines inset from the edge, beside the send button", async () => {
     using _state = scoped();
     await page.viewport(320, 420);

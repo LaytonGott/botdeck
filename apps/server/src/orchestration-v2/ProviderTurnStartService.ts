@@ -1575,6 +1575,7 @@ export const layer: Layer.Layer<
           acceptedAttempts,
           nativeInputRunIds,
           legacyInputRunIds,
+          legacyRecoveredRunIds,
           missedRuns,
           missedRunIds,
           budget: Effect.gen(function* () {
@@ -2296,7 +2297,7 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      const recalled =
+      const recallMemory = (context: ReturnType<typeof handoffContextForThread>) =>
         !slashCommand &&
         !manualResume &&
         !goalCommand &&
@@ -2314,7 +2315,7 @@ export const layer: Layer.Layer<
           entry.summaryText.startsWith("BotDeck historical evidence."),
         ) &&
         botTitle(projection.thread.title)
-          ? yield* Effect.gen(function* () {
+          ? Effect.gen(function* () {
               if (
                 !(yield* isBotHome(
                   fileSystem,
@@ -2328,13 +2329,24 @@ export const layer: Layer.Layer<
                 projectId: projection.thread.projectId,
                 threadId: input.threadId,
                 before: run.ordinal,
+                nativeOrdinals: projection.runs
+                  .filter(
+                    (source) =>
+                      source.providerThreadId === providerThread.id &&
+                      (context.nativeInputRunIds.has(source.id) ||
+                        (context.sameNativeThread &&
+                          context.legacyInputRunIds.has(source.id) &&
+                          !context.legacyRecoveredRunIds.has(source.id))),
+                  )
+                  .map((source) => source.ordinal),
                 boundary: contextBoundaryOrdinal(projection),
                 prompt: userText,
                 checkpoint: false,
                 constraintsOnly: effectiveHandoffs.length > 0 || retryHandoff.handoffs.length > 0,
               });
             }).pipe(Effect.orElseSucceed(() => ""))
-          : "";
+          : Effect.succeed("");
+      let recalled = yield* recallMemory(handoffContext);
       const carriesPendingContext =
         recalled !== "" ||
         effectiveHandoffs.length > 0 ||
@@ -2781,6 +2793,7 @@ export const layer: Layer.Layer<
           if (!recoveryWrite.committed) return undefined;
           resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
+          recalled = yield* recallMemory(freshContext);
           deliveryTarget = {
             providerThread: recoveredThread,
             budget: freshContext.budget,

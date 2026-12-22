@@ -18,8 +18,10 @@ import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 
 import { BOTS_THEME } from "../../screen/botsTheme";
+import { friendlySkillName } from "../logos/brandLogos";
 import {
   type BotFolder,
+  type BotSkill,
   collectYourSkills,
   oneLine,
   type SkillChangeResult,
@@ -202,7 +204,8 @@ function YourSkillsList({
   const gt = useGT();
   const [skills, setSkills] = useState<readonly YourSkill[] | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** The last failed add, shown in that skill's own row. */
+  const [error, setError] = useState<{ readonly name: string; readonly text: string } | null>(null);
   const othersKey = others.map((other) => other.folder.queueKey).join("\n");
 
   // oxlint-disable react/exhaustive-effect-dependencies -- the folders are rebuilt each render; their keys say when to read again
@@ -255,6 +258,14 @@ function YourSkillsList({
               <span className="truncate text-xs text-muted-foreground">
                 {gt`In ${{ bots: skill.botNames.join(", ") }}`}
               </span>
+              {error?.name === skill.name ? (
+                <span
+                  role="alert"
+                  className="mt-1 wrap-anywhere text-xs leading-5 text-destructive-foreground"
+                >
+                  {error.text}
+                </span>
+              ) : null}
             </span>
             <Button
               size="xs"
@@ -264,9 +275,11 @@ function YourSkillsList({
               aria-label={gt`Add ${{ name: skill.name }}`}
               onClick={async () => {
                 setAdding(skill.name);
+                setError(null);
                 const result = await onAdd(skill);
                 setAdding(null);
-                setError(skillErrorText(gt, result));
+                const text = skillErrorText(gt, result, skill.name);
+                setError(text === null ? null : { name: skill.name, text });
               }}
             >
               {adding === skill.name ? <Spinner /> : null}
@@ -275,11 +288,78 @@ function YourSkillsList({
           </div>
         ))}
       </div>
-      {error ? (
-        <p role="alert" className="text-sm text-destructive-foreground">
-          {error}
-        </p>
-      ) : null}
     </div>
+  );
+}
+
+/** A built-in skill's SKILL.md description is trigger text for the agent, so people read this. */
+function BuiltInSkillSummary({ name }: { name: string }): React.ReactElement | null {
+  let summary: React.ReactElement;
+  switch (name) {
+    case "bot-protocol":
+      summary = (
+        <T>
+          Lets this bot message your other bots, run its routines, and ask you when it needs a
+          decision.
+        </T>
+      );
+      break;
+    case "make-template":
+      summary = (
+        <T>
+          When you choose Create a copy, this bot prepares a template you can review before sharing.
+        </T>
+      );
+      break;
+    default:
+      return null;
+  }
+  return <span className="text-sm leading-5 text-muted-foreground">{summary}</span>;
+}
+
+/** The skills every bot comes with, listed to read; none of them can be changed or removed. */
+export function BuiltInSkillsDialog({
+  open,
+  skills,
+  onClose,
+}: {
+  open: boolean;
+  skills: readonly BotSkill[];
+  onClose: () => void;
+}): React.ReactElement {
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            <T>Built-in skills</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>Every bot has these. They come with the bot and stay.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <ul data-testid="built-in-skills" className={cn(BOTS_THEME.card, "px-4 py-1")}>
+            {skills.map((skill) => (
+              <li
+                key={skill.name}
+                data-testid={`built-in-skill-${skill.name}`}
+                className={knowledgeRow}
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{friendlySkillName(skill.name)}</span>
+                  <BuiltInSkillSummary name={skill.name} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </DialogPanel>
+        <DialogFooter>
+          <Button size="sm" onClick={onClose}>
+            <T>Done</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }

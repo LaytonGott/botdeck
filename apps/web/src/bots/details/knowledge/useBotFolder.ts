@@ -10,7 +10,7 @@ import { useContext } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
-import { baseName, isSafeBotPath } from "../environment/botEnvironment";
+import { isSafeBotPath } from "../environment/botEnvironment";
 import { skillReadFile } from "../skills/skillRpc";
 import type { BotFolder } from "./botSkills";
 
@@ -39,7 +39,7 @@ export function makeBotFolder(registry: Registry, place: BotFolderPlace): BotFol
         const failure = squashAtomCommandFailure(result) as { failure?: unknown } | null;
         return { ok: false, reason: failure?.failure === "binary_file" ? "binary" : "unreadable" };
       }
-      if (result.value.truncated) return { ok: false, reason: "unreadable" };
+      if (result.value.truncated) return { ok: false, reason: "too-large" };
       return { ok: true, exists: result.value.exists !== false, text: result.value.contents };
     },
     write: async (relativePath, contents) => {
@@ -52,7 +52,7 @@ export function makeBotFolder(registry: Registry, place: BotFolderPlace): BotFol
       );
       return result._tag === "Success";
     },
-    listFolders: async (relativePath) => {
+    listEntries: async (relativePath) => {
       if (!isSafeBotPath(relativePath)) return null;
       const result = await executeAtomQuery(
         registry,
@@ -62,10 +62,21 @@ export function makeBotFolder(registry: Registry, place: BotFolderPlace): BotFol
         }),
         { ...quiet, refresh: true },
       );
-      if (result._tag === "Failure") return null;
-      return result.value.entries
-        .filter((entry) => entry.kind === "directory")
-        .map((entry) => baseName(entry.path));
+      return result._tag === "Failure" || result.value.truncated ? null : result.value.entries;
+    },
+    // Read with the folder as the root, the server marks a file whose links lead out of it.
+    isInFolder: async (folder, path) => {
+      if (!isSafeBotPath(`${folder}/${path}`)) return false;
+      const result = await runAtomCommand(
+        registry,
+        skillReadFile,
+        {
+          environmentId,
+          input: { cwd: `${cwd}/${folder}`, relativePath: path, allowMissing: true },
+        },
+        quiet,
+      );
+      return result._tag === "Success" && result.value.exists !== false && !result.value.readOnly;
     },
   };
 }

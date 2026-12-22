@@ -25,6 +25,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
+import { UpdateNotVerifiedError } from "./updateSignature.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
 
@@ -561,7 +562,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("keeps Download available after opening a read-only Mac install's release page", () => {
+  it.effect("treats opening the Releases page as a handoff, not a failed download", () => {
     const harness = makeHarness({
       platform: "darwin",
       downloadUpdate: Effect.succeed("manual" as const),
@@ -576,6 +577,11 @@ describe("DesktopUpdates", () => {
         assert.isTrue(result.accepted);
         assert.isFalse(result.completed);
         assert.equal(result.state.status, "available");
+        assert.equal(result.state.availableVersion, "1.2.4");
+        assert.equal(result.state.errorContext, null);
+        // Clients toast an accepted, incomplete action whose state carries a message.
+        assert.isNull(result.state.message);
+        assert.isTrue(result.state.enabled);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -603,6 +609,34 @@ describe("DesktopUpdates", () => {
         const state = yield* updates.getState;
         assert.equal(state.errorContext, "download");
         assert.include(state.message ?? "", "ERR_CONTENT_LENGTH_MISMATCH");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("says the update couldn't be verified when a download fails its signature", () => {
+    const harness = makeHarness({
+      downloadUpdate: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+          channel: "latest",
+          cause: new UpdateNotVerifiedError({ reason: "the signature does not match" }),
+        }),
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        yield* updates.download;
+        const state = yield* updates.getState;
+        assert.equal(state.errorContext, "download");
+        assert.equal(
+          state.message,
+          "Update couldn't be verified. Get the new version from the Releases page: https://github.com/LaytonGott/botdeck/releases",
+        );
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -1000,6 +1034,38 @@ describe("DesktopUpdates", () => {
         assert.equal(harness.updateRestartMarkers.size, 0);
         assert.isUndefined(harness.updateInProgressMarker());
         assert.equal(harness.installRecords.size, 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("says the update couldn't be verified when its signature fails", () => {
+    const harness = makeHarness({
+      quitAndInstall: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+          channel: "latest",
+          isSilent: true,
+          isForceRunAfter: true,
+          cause: new UpdateNotVerifiedError({ reason: "the signature does not match" }),
+        }),
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const result = yield* updates.install;
+        assert.isTrue(result.accepted);
+        assert.isFalse(result.completed);
+        const state = yield* updates.getState;
+        assert.equal(state.errorContext, "install");
+        assert.equal(
+          state.message,
+          "Update couldn't be verified. Get the new version from the Releases page: https://github.com/LaytonGott/botdeck/releases",
+        );
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

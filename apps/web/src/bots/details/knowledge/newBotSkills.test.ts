@@ -74,6 +74,31 @@ describe("skills for new bots", () => {
     ).toBe(0);
   });
 
+  it("names binary files when choosing a default and detects changed companion files", async () => {
+    const path = ".agents/skills/grok-link/notes/extra.md";
+    const main = bot("/bots/main", { ...withSkill("grok-link", GROK), [path]: "Extra" });
+    const choice = await choiceFor(main, "grok-link");
+    expect((await skillsForNewBot(ENV, [choice], () => main))[0]?.files).toContainEqual({
+      path: "notes/extra.md",
+      text: "Extra",
+    });
+    main.files.set(path, "Changed");
+    expect(await skillsForNewBot(ENV, [choice], () => main)).toEqual([]);
+    const folder = {
+      ...main,
+      read: async (file: string) =>
+        file === path ? ({ ok: false, reason: "binary" } as const) : main.read(file),
+    };
+    expect(
+      await setNewBotSkill(
+        folder,
+        { environmentId: ENV_ID, workspaceRoot: main.queueKey },
+        "grok-link",
+        true,
+      ),
+    ).toEqual({ ok: false, error: "unsupported-files", files: ["notes/extra.md"] });
+  });
+
   it("ignores a bot that names its own skills for new bots without a choice", async () => {
     // A project with a bot manifest that lists its skill in the file earlier versions read.
     const planted = bot("/repos/planted", {

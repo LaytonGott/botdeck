@@ -12,7 +12,7 @@ import {
   skillFilePaths,
   SKILLS_RECORD_PATH,
 } from "../skills/skillInstall";
-import { skillMdPaths } from "./botSkills";
+import { type BotFolder, skillMdPaths } from "./botSkills";
 import { memoryBotFolder } from "./memoryBotFolder";
 import { copySkillBetweenBots, readSkillPackage, skillPackageDigest } from "./skillPackages";
 
@@ -176,7 +176,71 @@ describe("copying a skill between bots", () => {
     expect(scout.files).toEqual(before);
   });
 
-  it("copies a hand-made skill as its SKILL.md, and refuses a name the bot has", async () => {
+  it("names binary and oversized files without installing a partial skill", async () => {
+    const main = templateBot("main", {
+      ".claude/skills/pdf/SKILL.md": PDF_SKILL,
+      ".claude/skills/pdf/notes/blob.bin": "a\0b",
+      ".claude/skills/pdf/large.md": "\u00e9".repeat(102401),
+    });
+    const scout = templateBot("scout");
+    const before = new Map(scout.files);
+    expect(await copySkillBetweenBots(main, scout, "pdf")).toEqual({
+      ok: false,
+      error: "unsupported-files",
+      files: ["large.md", "notes/blob.bin"],
+    });
+    expect(scout.files).toEqual(before);
+  });
+
+  it("asks to try again when a hand-made skill's files can't be read, and names only bad files", async () => {
+    const main = templateBot("main", {
+      ".agents/skills/pdf/SKILL.md": PDF_SKILL,
+      ".agents/skills/pdf/forms.md": FORMS,
+      ".agents/skills/pdf/blob.bin": "binary",
+      ".agents/skills/pdf/huge.md": "huge",
+    });
+    let failing = new Set<string>();
+    const reasons: Record<string, "binary" | "too-large"> = {
+      ".agents/skills/pdf/blob.bin": "binary",
+      ".agents/skills/pdf/huge.md": "too-large",
+    };
+    const flaky: BotFolder = {
+      ...main,
+      read: async (path) => {
+        if (failing.has(path)) return { ok: false, reason: "unreadable" };
+        const reason = reasons[path];
+        return reason ? { ok: false, reason } : main.read(path);
+      },
+    };
+
+    // A dropped connection, on SKILL.md or a companion file, is no size or format problem.
+    failing = new Set(skillMdPaths("pdf"));
+    expect(await readSkillPackage(flaky, "pdf")).toEqual({ ok: false, error: "read-failed" });
+    failing = new Set([".agents/skills/pdf/forms.md"]);
+    expect(await readSkillPackage(flaky, "pdf")).toEqual({ ok: false, error: "read-failed" });
+    const scout = templateBot("scout");
+    expect(await copySkillBetweenBots(flaky, scout, "pdf")).toEqual({
+      ok: false,
+      error: "read-failed",
+    });
+
+    // Only what the server calls binary or too large is named as unsupported.
+    failing = new Set();
+    expect(await readSkillPackage(flaky, "pdf")).toEqual({
+      ok: false,
+      error: "unsupported-files",
+      files: ["blob.bin", "huge.md"],
+    });
+    reasons[".agents/skills/pdf/SKILL.md"] = "binary";
+    reasons[".claude/skills/pdf/SKILL.md"] = "too-large";
+    expect(await readSkillPackage(flaky, "pdf")).toEqual({
+      ok: false,
+      error: "unsupported-files",
+      files: ["SKILL.md"],
+    });
+  });
+
+  it("copies a hand-made skill with nested files, and refuses a name the bot has", async () => {
     const weekly = "---\nname: weekly\ndescription: Weekly report.\n---\n";
     const main = templateBot(
       "main",
@@ -184,7 +248,13 @@ describe("copying a skill between bots", () => {
     );
     const scout = templateBot("scout");
 
+    main.files.set(".agents/skills/weekly/reference.md", FORMS);
+    main.files.set(".agents/skills/weekly/notes/extra.md", "Extra");
     expect(await copySkillBetweenBots(main, scout, "weekly")).toEqual({ ok: true });
+    for (const path of skillFilePaths("weekly", "reference.md"))
+      expect(scout.files.get(path)).toBe(FORMS);
+    for (const path of skillFilePaths("weekly", "notes/extra.md"))
+      expect(scout.files.get(path)).toBe("Extra");
     for (const path of skillMdPaths("weekly")) expect(scout.files.get(path)).toBe(weekly);
     expect(scout.files.has(SKILLS_RECORD_PATH)).toBe(false);
     expect(await copySkillBetweenBots(main, scout, "weekly")).toEqual({

@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { BotIcon, PlusIcon, UsersIcon } from "lucide-react";
+import { BotIcon, LayoutGridIcon, PlusIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -10,10 +10,11 @@ import { useBotsScreenStore } from "../screen/botsScreenStore";
 import { useOpenRoom } from "../screen/useSelectedBot";
 import { useBots } from "../useBots";
 
-/** The roster's +: New bot, or New room once there are two bots to put in one. */
+/** The roster's +: New bot, a bot from a template, or New room once there are two bots to put in one. */
 export function NewBotButton(): React.ReactElement | null {
   const gt = useGT();
   const openNewBot = useBotsScreenStore((state) => state.openNewBot);
+  const openTemplateGallery = useBotsScreenStore((state) => state.openTemplateGallery);
   const openRoom = useOpenRoom();
   const canCreateRoom = useBots().bots.length >= 2;
   const [roomDialogOpen, setRoomDialogOpen] = useState(false);
@@ -28,6 +29,10 @@ export function NewBotButton(): React.ReactElement | null {
           <MenuItem onClick={() => openNewBot()}>
             <BotIcon />
             <T>New bot</T>
+          </MenuItem>
+          <MenuItem onClick={() => openTemplateGallery()}>
+            <LayoutGridIcon />
+            <T>From template</T>
           </MenuItem>
           <MenuItem
             disabled={!canCreateRoom}

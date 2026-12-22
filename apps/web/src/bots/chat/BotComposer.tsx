@@ -21,6 +21,11 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import type { Bot } from "../botRoster";
+import {
+  SkillQuarantineNotices,
+  useGitHubSkillsCheck,
+} from "../details/skills/GitHubSkillsSection";
+import { UNCHECKED } from "../details/skills/skillTamper";
 import { BOTS_THEME, botAccent } from "../screen/botsTheme";
 import {
   buildBotMessageInput,
@@ -103,6 +108,7 @@ function ComposerPill({
   const { questions } = useBotPendingRequests(chatRef);
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const checkSkills = useGitHubSkillsCheck(bot);
   const desktop = useMediaQuery("md");
   const [sending, setSending] = useState(false);
   const [tall, setTall] = useState(false);
@@ -174,8 +180,25 @@ function ComposerPill({
     if (reads.length === 0 && !draftHasContent(typed)) return;
     clear(chatKey);
     setSending(true);
-    const read = (await Promise.all(reads)).flat();
+    // A changed GitHub skill is quarantined before the turn starts and the message goes out anyway;
+    // one that couldn't be switched off, or a check that couldn't run, keeps the draft.
+    const [read, checked] = await Promise.all([
+      Promise.all(reads).then((images) => images.flat()),
+      checkSkills().catch(() => UNCHECKED),
+    ]);
     const sent = { text: typed.text, images: capDraftImages([...typed.images, ...read]) };
+    if (checked.failed || checked.live.length > 0) {
+      setSending(false);
+      restore(chatKey, sent);
+      toastManager.add({
+        type: "error",
+        title: gt`Message not sent`,
+        description: checked.failed
+          ? gt`Couldn't check this bot's GitHub skills, so the message wasn't sent. Try again.`
+          : gt`${{ names: checked.live.join(", ") }} changed and couldn't be switched off. Fix its files, then try again.`,
+      });
+      return;
+    }
     const message = buildBotMessageInput(
       chatRef,
       sent,
@@ -235,6 +258,7 @@ function ComposerPill({
         aria-hidden
         className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-linear-to-t from-background to-transparent dark:hidden"
       />
+      <SkillQuarantineNotices bot={bot} />
       <div
         className={cn(
           BOTS_THEME.composerPill,

@@ -1,11 +1,21 @@
 /**
  * A skill as one bot has it, read whole so it can be copied into another bot: every file of a
  * skill added from GitHub, checked against its install record, and that record, so the copy is
- * tracked and protected the same way. A hand-made skill is its SKILL.md.
+ * tracked and protected the same way. A hand-made skill comes from the folder containing its SKILL.md.
  */
 
 import { installGitHubSkill, type SkillActionResult } from "../skills/githubSkillActions";
-import { reviewSkill, type SkillInstallFile, type SkillReview } from "../skills/skillChecks";
+import { baseName, parentFolder } from "../environment/botEnvironment";
+import {
+  MAX_SKILL_BYTES,
+  MAX_SKILL_FILES,
+  isSafeSkillPath,
+  isValidSkillName,
+  needsRead,
+  reviewSkill,
+  type SkillInstallFile,
+  type SkillReview,
+} from "../skills/skillChecks";
 import {
   type GitHubSkillRecord,
   parseSkillsRecord,
@@ -17,9 +27,10 @@ import {
   addBotSkill,
   type BotFolder,
   failed,
-  readSkill,
+  type UncopyableFiles,
   readText,
   type SkillChangeResult,
+  skillMdPaths,
 } from "./botSkills";
 
 export interface SkillPackage {
@@ -31,6 +42,7 @@ export interface SkillPackage {
 }
 
 export type SkillPackageRead =
+  | UncopyableFiles
   | { readonly ok: true; readonly skill: SkillPackage }
   | { readonly ok: false; readonly error: "missing" | "read-failed" | "unverified" | "bad-record" };
 
@@ -52,6 +64,7 @@ async function readVerified(
 
 /** The skill called `name` in this bot, whole. */
 export async function readSkillPackage(folder: BotFolder, name: string): Promise<SkillPackageRead> {
+  if (!isValidSkillName(name)) return { ok: false, error: "unverified" };
   const recordText = await readText(folder, SKILLS_RECORD_PATH);
   if (recordText === undefined) return { ok: false, error: "read-failed" };
   const records = parseSkillsRecord(recordText);
@@ -71,10 +84,83 @@ export async function readSkillPackage(folder: BotFolder, name: string): Promise
     }
     return { ok: true, skill: { name, files, record } };
   }
-  const text = await readSkill(folder, name);
-  if (text === undefined) return { ok: false, error: "read-failed" };
-  if (text === null) return { ok: false, error: "missing" };
-  return { ok: true, skill: { name, files: [{ path: "SKILL.md", text }], record: null } };
+  return readHandmadeSkill(folder, name);
+}
+
+/**
+ * The SKILL.md from its first copy with any text. A copy the server calls binary or too large can
+ * never be copied; any other failed read may work next time, so it wins over those.
+ */
+async function readHandmadeSkillMd(
+  folder: BotFolder,
+  name: string,
+): Promise<
+  { readonly root: string; readonly text: string } | "missing" | "read-failed" | "refused"
+> {
+  let failure: "read-failed" | "refused" | null = null;
+  for (const path of skillMdPaths(name)) {
+    const read = await folder.read(path);
+    if (!read.ok) failure = read.reason === "unreadable" ? "read-failed" : (failure ?? "refused");
+    else if (read.exists && read.text.trim() !== "")
+      return { root: parentFolder(path), text: read.text };
+  }
+  return failure ?? "missing";
+}
+
+async function readHandmadeSkill(folder: BotFolder, name: string): Promise<SkillPackageRead> {
+  const source = await readHandmadeSkillMd(folder, name);
+  if (source === "refused") return { ok: false, error: "unsupported-files", files: ["SKILL.md"] };
+  if (typeof source === "string") return { ok: false, error: source };
+  const { root, text } = source;
+  const files: SkillInstallFile[] = [];
+  const refused: string[] = [];
+  const encoder = new TextEncoder();
+  let total = 0;
+  function include(path: string, contents: string) {
+    const size = encoder.encode(contents).length;
+    if (
+      contents.includes("\0") ||
+      !needsRead({ path, kind: "file", size }) ||
+      total + size > MAX_SKILL_BYTES
+    ) {
+      refused.push(path);
+      return;
+    }
+    total += size;
+    files.push({ path, text: contents });
+  }
+  include("SKILL.md", text);
+  const directories = [root];
+  for (const directory of directories) {
+    const entries = await folder.listEntries(directory);
+    if (!entries) return { ok: false, error: "read-failed" };
+    for (const entry of entries) {
+      if (entry.ignored) continue;
+      const path = entry.path.slice(root.length + 1);
+      if (parentFolder(entry.path) !== directory || !isSafeSkillPath(path))
+        return { ok: false, error: "unverified" };
+      if (entry.kind === "directory") {
+        if (baseName(path) === "__pycache__") continue;
+        if (directories.length >= MAX_SKILL_FILES)
+          return { ok: false, error: "unsupported-files", files: [path] };
+        directories.push(entry.path);
+        continue;
+      }
+      if (path === "SKILL.md") continue;
+      if (/^(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(baseName(path))) continue;
+      if (files.length + refused.length >= MAX_SKILL_FILES)
+        return { ok: false, error: "unsupported-files", files: [...refused, path] };
+      // Only a file the server calls binary or too large is refused; a failed read or a file gone
+      // since the listing may work next time.
+      const read = await folder.read(entry.path);
+      if (read.ok ? !read.exists : read.reason === "unreadable")
+        return { ok: false, error: "read-failed" };
+      if (!read.ok) refused.push(path);
+      else include(path, read.text);
+    }
+  }
+  if (refused.length) return { ok: false, error: "unsupported-files", files: refused.toSorted() };
+  return { ok: true, skill: { name, files, record: null } };
 }
 
 /** One hash for everything a copy of the skill would write, so an approval goes stale with it. */
@@ -90,7 +176,7 @@ export function skillPackageDigest(skill: SkillPackage): string {
   return sha256Hex(JSON.stringify({ name: skill.name, files, record }));
 }
 
-function fromAction(result: SkillActionResult): SkillChangeResult {
+export function fromSkillAction(result: SkillActionResult): SkillChangeResult {
   if (result.ok) return result;
   switch (result.error) {
     case "taken":
@@ -100,7 +186,14 @@ function fromAction(result: SkillActionResult): SkillChangeResult {
     case "bad-settings":
       return failed(result.error);
     case "blocked":
+    case "not-current":
+    case "incomplete":
+    case "leftovers":
       return failed("unverified");
+    case "linked":
+      return { ok: false, error: "linked", files: result.paths };
+    case "uncleared":
+    case "record-changed":
     case "unexpected":
       return failed("write-failed");
   }
@@ -158,12 +251,27 @@ export async function copySkillPackage(
   const { record } = skill;
   if (!record) {
     const skillMd = skill.files.find((file) => file.path === "SKILL.md");
-    return skillMd ? addBotSkill(folder, skill.name, skillMd.text) : failed("unverified");
+    if (!skillMd) return failed("unverified");
+    return addBotSkill(
+      folder,
+      skill.name,
+      skillMd.text,
+      skill.files.filter((file) => file.path !== "SKILL.md"),
+    );
   }
   const checked = reviewSkillCopy({ ...skill, record });
   if (!checked.ok) return checked;
   const source = { ...record.source, sha: record.sha };
-  return fromAction(await installGitHubSkill(folder, checked.review, source, record.approvedAt));
+  return fromSkillAction(
+    await installGitHubSkill(
+      folder,
+      checked.review,
+      source,
+      record.approvedAt,
+      undefined,
+      record.modelCheck,
+    ),
+  );
 }
 
 /** Reads the skill from one bot and copies it into another. */
@@ -173,6 +281,7 @@ export async function copySkillBetweenBots(
   name: string,
 ): Promise<SkillChangeResult> {
   const read = await readSkillPackage(from, name);
+  if (!read.ok && read.error === "unsupported-files") return read;
   if (!read.ok) return failed(read.error === "missing" ? "read-failed" : read.error);
   return copySkillPackage(to, read.skill);
 }

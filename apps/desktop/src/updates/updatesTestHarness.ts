@@ -30,6 +30,7 @@ export interface UpdatesHarnessOptions {
   readonly beforeSetUpdateChannel?: Effect.Effect<void>;
   readonly setUpdateChannelError?: DesktopAppSettings.DesktopSettingsWriteError;
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
+  readonly manualOnly?: boolean;
   readonly downloadUpdate?: ElectronUpdater.ElectronUpdater["Service"]["downloadUpdate"];
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly stopBackend?: Effect.Effect<void>;
@@ -101,6 +102,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       checkCount += 1;
       checkAllowedDowngrade.push(allowDowngrade);
     }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
+    manualOnly: Effect.succeed(options.manualOnly ?? false),
     downloadUpdate: Effect.sync(() => {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),

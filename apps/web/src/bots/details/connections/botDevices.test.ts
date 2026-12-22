@@ -1,7 +1,12 @@
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { botDevices, type DeviceSource } from "./botDevices";
+import { botDevices, type DeviceSource, isLocalTarget, targetAddress } from "./botDevices";
 
 const local = EnvironmentId.make("local");
 const studio = EnvironmentId.make("studio");
@@ -9,7 +14,8 @@ const vps = EnvironmentId.make("vps");
 
 function source(overrides: Partial<DeviceSource> & Pick<DeviceSource, "environmentId">) {
   return {
-    isPrimary: false,
+    isLocal: false,
+    address: null,
     runtimeLabel: null,
     savedLabel: null,
     machine: "server",
@@ -24,7 +30,7 @@ describe("botDevices", () => {
       [
         source({
           environmentId: local,
-          isPrimary: true,
+          isLocal: true,
           runtimeLabel: "LAYTON-PC",
           savedLabel: "Local",
           machine: "desktop",
@@ -45,7 +51,7 @@ describe("botDevices", () => {
 
   it("leaves a generic local name out so the card says This computer", () => {
     const [device] = botDevices(
-      [source({ environmentId: local, isPrimary: true, savedLabel: "Local environment" })],
+      [source({ environmentId: local, isLocal: true, savedLabel: "Local environment" })],
       local,
     );
     expect(device?.name).toBeNull();
@@ -55,7 +61,7 @@ describe("botDevices", () => {
     const devices = botDevices(
       [
         source({ environmentId: vps, savedLabel: "vps", phase: "offline" }),
-        source({ environmentId: local, isPrimary: true, runtimeLabel: "LAYTON-PC" }),
+        source({ environmentId: local, isLocal: true, runtimeLabel: "LAYTON-PC" }),
         source({ environmentId: studio, runtimeLabel: "Studio", phase: "reconnecting" }),
       ],
       studio,
@@ -79,5 +85,72 @@ describe("botDevices", () => {
       { name: "studio", status: "offline" },
       { name: "vps", status: "offline" },
     ]);
+  });
+
+  it("shows a primary server opened from another computer by its address and connection", () => {
+    const devices = botDevices(
+      [
+        source({
+          environmentId: local,
+          isLocal: false,
+          address: "100.64.0.7",
+          savedLabel: "Local",
+          phase: "connected",
+        }),
+      ],
+      local,
+    );
+    expect(devices).toEqual([
+      {
+        environmentId: local,
+        name: "100.64.0.7",
+        machine: "server",
+        status: "online",
+        runsHere: true,
+      },
+    ]);
+  });
+});
+
+function primary(httpBaseUrl: string) {
+  return new PrimaryConnectionTarget({
+    environmentId: local,
+    label: "Local",
+    httpBaseUrl,
+    wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+  });
+}
+
+describe("isLocalTarget", () => {
+  it("treats a primary server on a loopback host as this computer", () => {
+    for (const url of ["http://localhost:3773", "http://127.0.0.1:3773", "http://[::1]:3773"]) {
+      expect(isLocalTarget(primary(url), false)).toBe(true);
+    }
+  });
+
+  it("treats a primary server reached by another computer's address as remote in the browser", () => {
+    const target = primary("http://100.64.0.7:3773");
+    expect(isLocalTarget(target, false)).toBe(false);
+    expect(targetAddress(target)).toBe("100.64.0.7");
+  });
+
+  it("treats the desktop app's own servers as this computer and other links as remote", () => {
+    expect(isLocalTarget(primary("http://100.64.0.7:3773"), true)).toBe(true);
+    const desktopLocal = new BearerConnectionTarget({
+      environmentId: studio,
+      label: "WSL",
+      connectionId: "local:wsl-ubuntu",
+    });
+    expect(isLocalTarget(desktopLocal, true)).toBe(true);
+    const paired = new BearerConnectionTarget({
+      environmentId: vps,
+      label: "vps",
+      connectionId: "paired-1",
+    });
+    expect(isLocalTarget(paired, true)).toBe(false);
+    expect(
+      isLocalTarget(new RelayConnectionTarget({ environmentId: vps, label: "vps" }), true),
+    ).toBe(false);
+    expect(targetAddress(paired)).toBeNull();
   });
 });

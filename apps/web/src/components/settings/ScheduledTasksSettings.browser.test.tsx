@@ -507,6 +507,32 @@ describe("ScheduledTasksSettings", () => {
       .toHaveAttribute("href", `/bots/${environmentId}/${projectId}`);
   });
 
+  it("shows a bot routine's prompt without its [Routine: name] prefix", async () => {
+    setup();
+    state.tasks = [
+      { ...task, title: "Daily recap", prompt: "[Routine: Daily recap] Write a 3-line recap." },
+    ];
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("Write a 3-line recap.", { exact: true })).toBeVisible();
+    expect(screen.getByText("[Routine:").query()).toBeNull();
+  });
+
+  it("edits a bot routine's prompt without its prefix and keeps the prefix on save", async () => {
+    setupEffortTask();
+    state.tasks = [{ ...state.tasks[0]!, prompt: "[Routine: Daily recap] Write a 3-line recap." }];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const prompt = page.getByRole("dialog").getByRole("textbox", { name: "Prompt", exact: true });
+    await expect.element(prompt).toHaveValue("Write a 3-line recap.");
+    await userEvent.fill(prompt, "Write a 5-line recap.");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ prompt: "[Routine: Daily recap] Write a 5-line recap." }),
+      }),
+    );
+  });
+
   it("shows another bound thread's title without a link", async () => {
     setup();
     state.shell = { title: "Fix login bug", projectId };

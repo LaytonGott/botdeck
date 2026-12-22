@@ -12,7 +12,7 @@ import { render } from "../../../../test/render";
 import { BOTS_THEME } from "../../screen/botsTheme";
 import { settleThemeForScreenshot } from "../../screen/settleThemeForScreenshot";
 import { makeBot } from "../../testing/fixtures";
-import { RoundNotifications, XDraftQueue } from "./XDraftQueue";
+import { PostRow, RoundNotifications, XDraftQueue } from "./XDraftQueue";
 import { BotMessageBubble } from "../BotMessageBubble";
 import type { BotChatMessageItem } from "../botChatItems";
 import { parseXWriterConfig, XWRITER_FILE } from "./xWriterConfig";
@@ -66,10 +66,12 @@ vi.mock(import("../useBotChatItems"), async (original) => {
 
 // Files in the bot's folder, by path; the card reads them through these mocks.
 const files = new Map<string, string>();
-const { command, copied, botModel, model, toast } = vi.hoisted(() => ({
+const { command, copied, botModel, model, toast, sound, notificationTarget } = vi.hoisted(() => ({
   command: vi.fn(async (_input: unknown) => ({ _tag: "Success" as const })),
   copied: [] as string[],
   toast: vi.fn(),
+  sound: vi.fn<() => Promise<void>>(),
+  notificationTarget: vi.fn(() => "toast"),
   // What useBotModel returns; null for a bot no model resolves for.
   model: { current: null as unknown },
   // The bot's model: Claude Opus 5.5 on High, while its chat may run another model.
@@ -81,7 +83,21 @@ const { command, copied, botModel, model, toast } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../screen/useSelectedBot", () => ({ useOpenBot: () => vi.fn() }));
-vi.mock("../../rooms/roomNotification", () => ({ roomNotificationTarget: () => "toast" }));
+vi.mock(import("~/hooks/useSettings"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    getClientSettings: () => ({
+      ...actual.getClientSettings(),
+      notificationMode: "notifications-and-sound" as const,
+    }),
+  };
+});
+vi.mock(import("~/threadNotifications"), async (original) => ({
+  ...(await original()),
+  playNotificationSound: sound,
+}));
+vi.mock("../../rooms/roomNotification", () => ({ roomNotificationTarget: notificationTarget }));
 vi.mock(import("../useBotModel"), () => ({ useBotModel: (() => model.current) as never }));
 vi.mock(import("~/components/ui/toast"), async (original) => {
   const actual = await original();
@@ -303,6 +319,23 @@ function sentTexts(): string[] {
   });
 }
 
+async function capturePost(view: string) {
+  if (import.meta.env.VITE_XPOST_CAPTURE !== "1") return;
+  const root = document.documentElement;
+  const wasDark = root.classList.contains("dark");
+  try {
+    for (const theme of ["light", "dark"]) {
+      root.classList.toggle("dark", theme === "dark");
+      await settleThemeForScreenshot();
+      await page.screenshot({
+        path: `../../../../../../.t3/screenshots/bot-krd4/${view}-${theme}.png`,
+      });
+    }
+  } finally {
+    root.classList.toggle("dark", wasDark);
+  }
+}
+
 describe("XDraftCard", () => {
   it("finishes the selected revision through the main chat without changing memory", async () => {
     using _mocks = freshMocks();
@@ -312,7 +345,7 @@ describe("XDraftCard", () => {
     files.set(DIR + "-a1/run.json", JSON.stringify({ rev: 3 }));
     files.set(DIR + "-a1/draft_v3.txt", "chosen revision");
     await using screen = await render(<XPostThread bot={BOT} post={post} back={back} />);
-    await screen.getByRole("button", { name: "Finish Post" }).click();
+    await screen.getByRole("button", { name: "Finish post" }).click();
     await vi.waitFor(() => expect(back).toHaveBeenCalledOnce());
     expect(sentTexts()).toEqual(["Finish post " + RUN + "-a1 revision 3"]);
     expect(command.mock.calls[0]![0]).toMatchObject({ input: { threadId: BOT.chatRef!.threadId } });
@@ -644,7 +677,7 @@ describe("XDraftCard", () => {
       const run = "layton/" + batch + "-a1";
       const body = "```x-draft run=" + run + " rev=1 count=" + count + "\n" + DRAFT + "\n```";
       files.set("runs/queue.jsonl", JSON.stringify({ account: "layton", batch, count }) + "\n");
-      files.set("runs/" + run + "/draft.txt", "First draft");
+      files.set("runs/" + run + "/draft.txt", "First draft\nMore detail");
       files.set("runs/" + run + "/brief.txt", "One post");
       if (count === 2) files.set("runs/layton/" + batch + "-a2/draft.txt", "Second draft");
       await using screen = await render(
@@ -666,7 +699,10 @@ describe("XDraftCard", () => {
       expect(open).toHaveBeenCalledTimes(2);
       expect(open).toHaveBeenLastCalledWith(post);
       await screen.rerender(<XPostThread bot={BOT} post={post} back={() => {}} />);
-      await expect.element(screen.getByText("First draft")).toBeVisible();
+      await expect.element(screen.getByText("First draft", { exact: true })).toBeVisible();
+      expect(screen.container.querySelector("[data-post-message]")?.textContent).toBe(
+        "First draft\nMore detail",
+      );
       if (count === 1) {
         expect(screen.container.querySelector('[aria-label="Next draft"]')).toBeNull();
         expect(screen.container.querySelector('[aria-label="Previous draft"]')).toBeNull();
@@ -959,6 +995,48 @@ describe("XDraftCard", () => {
     expect(card(older.container).querySelector("[data-x-draft-text]")!.textContent).toBe(DRAFT);
   });
 
+  it("keeps the time visible when the post title arrives", async () => {
+    using _mocks = freshMocks();
+    const post = { account: "layton", batch: "2026-12-17_093000_title", index: 1, count: 1 };
+    await using screen = await render(<XPostThread bot={BOT} post={post} back={() => {}} />);
+    const header = screen.container.querySelector("[data-x-post-account]")!.parentElement!;
+    expect(header.textContent).toContain("09:30");
+    files.set("runs/layton/" + post.batch + "-a1/draft.txt", "First line\nBody");
+    await screen.rerender(<XPostThread bot={{ ...BOT }} post={{ ...post }} back={() => {}} />);
+    expect(header.textContent).toContain("09:30");
+    expect(header.textContent).toContain("\u00b7First line");
+    expect(header.textContent).not.toContain("Body");
+  });
+
+  it("reserves the same handle slot for a mixed queue even before a handle resolves", async () => {
+    using _mocks = freshMocks();
+    await using screen = await render(
+      <div className="w-96">
+        <PostRow
+          bot={BOT}
+          round={{ account: "layton", batch: "2026-12-17_103000" }}
+          showHandle
+          handle="@layton_writer"
+          onSelect={() => {}}
+        />
+        <PostRow
+          bot={BOT}
+          round={{ account: "grant", batch: "2026-12-17_113000" }}
+          showHandle
+          handle={undefined}
+          onSelect={() => {}}
+        />
+      </div>,
+    );
+    const first = screen.getByText("10:30").element();
+    const second = screen.getByText("11:30").element();
+    expect(first.getBoundingClientRect().left).toBe(second.getBoundingClientRect().left);
+    expect(second.previousElementSibling?.textContent).toBe("");
+    expect(second.previousElementSibling?.clientWidth).toBe(
+      first.previousElementSibling?.clientWidth,
+    );
+  });
+
   it("opens a three-draft queue, revisits the selected draft and returns to writing memory", async () => {
     using _mocks = freshMocks();
     await page.viewport(1277, 736);
@@ -968,14 +1046,17 @@ describe("XDraftCard", () => {
       "My entire video workflow runs from a folder on my desktop.",
       "I turned my bookmarks into a searchable library.",
     ];
+    const longHandle = "@daily_automation_digest";
+    files.set(XWRITER_FILE, TWO_ACCOUNTS.replace("@grant_writer", longHandle));
     const rounds = drafts.map((title, i) => {
       const batch = "2026-12-17_1" + i + "3000_tools";
-      const path = "runs/layton/" + batch;
+      const account = i === 2 ? "grant" : "layton";
+      const path = `runs/${account}/${batch}`;
       files.set(path + "-a1/draft.txt", title);
       files.set(path + "-a2/draft.txt", DRAFT);
       files.set(path + "-a3/draft.txt", "Another angle");
       files.set(path + "-a2/brief.txt", "Write a post about building a local automation stack.");
-      return JSON.stringify({ batch, account: "layton", count: 3 });
+      return JSON.stringify({ batch, account, count: 3 });
     });
     files.set("runs/queue.jsonl", rounds.join("\n"));
     files.set(
@@ -993,22 +1074,6 @@ describe("XDraftCard", () => {
         <BotChatSurface bot={writer} chatRef={writer.chatRef!} />
       </div>,
     );
-    async function capture(view: string) {
-      if (import.meta.env.VITE_XPOST_CAPTURE !== "1") return;
-      const root = document.documentElement;
-      const wasDark = root.classList.contains("dark");
-      try {
-        for (const theme of ["light", "dark"]) {
-          root.classList.toggle("dark", theme === "dark");
-          await settleThemeForScreenshot();
-          await page.screenshot({
-            path: `../../../../../../.t3/screenshots/bot-jotk/${view}-${theme}.png`,
-          });
-        }
-      } finally {
-        root.classList.toggle("dark", wasDark);
-      }
-    }
     const trigger = screen.getByRole("button", { name: "X writer", exact: true });
     async function openQueue() {
       await trigger.click();
@@ -1017,11 +1082,18 @@ describe("XDraftCard", () => {
         await expect.element(page.getByText(title, { exact: true })).toBeVisible();
     }
     await openQueue();
-    await capture("queue");
+    await capturePost("queue");
+    const handle = page.getByText(longHandle, { exact: true }).element();
+    expect(handle.scrollWidth).toBeGreaterThan(handle.clientWidth);
+    expect(getComputedStyle(handle).textOverflow).toBe("ellipsis");
     await page.getByText(drafts[0]!, { exact: true }).click();
     await screen.getByRole("button", { name: "Next draft" }).click();
     await expect.element(screen.getByText("2 / 3")).toBeVisible();
-    await capture("thread");
+    await expect.element(screen.getByText(drafts[0]!, { exact: true })).toBeVisible();
+    const header = screen.container.querySelector("[data-x-post-account]")!.parentElement!;
+    expect(header.textContent).toContain("10:30");
+    expect(header.textContent).toContain("\u00b7" + drafts[0]);
+    await capturePost("thread");
     await screen.getByRole("button", { name: "Main chat" }).click();
     await openQueue();
     await page.getByText(drafts[0]!, { exact: true }).click();
@@ -1030,7 +1102,7 @@ describe("XDraftCard", () => {
     await trigger.click();
     await page.getByRole("button", { name: /Writing memory/ }).click();
     await expect.element(page.getByText(/Lead with the result/)).toBeVisible();
-    await capture("memory");
+    await capturePost("memory");
   });
 
   it("deduplicates repeated queue lines without merging accounts with the same batch", async () => {
@@ -1039,7 +1111,16 @@ describe("XDraftCard", () => {
     localStorage.removeItem(key);
     try {
       const line = (account: string) => JSON.stringify({ account, batch: "shared-time" });
-      files.set("runs/queue.jsonl", [line("layton"), line("layton"), line("grant")].join("\n"));
+      localStorage.setItem(key, "layton/start");
+      files.set(
+        "runs/queue.jsonl",
+        [
+          JSON.stringify({ account: "layton", batch: "start" }),
+          line("layton"),
+          line("layton"),
+          line("grant"),
+        ].join("\n"),
+      );
       await using screen = await render(<RoundNotifications bot={BOT} />);
       expect(toast).toHaveBeenCalledTimes(2);
       await screen.rerender(<RoundNotifications bot={{ ...BOT }} />);
@@ -1049,30 +1130,55 @@ describe("XDraftCard", () => {
     }
   });
 
-  it("pings once per published round, including scheduled rounds outside this chat", async () => {
-    using _mocks = freshMocks();
-    const key = `x-writer:ping:${BOT.ref.environmentId}:${BOT.ref.projectId}`;
-    localStorage.removeItem(key);
-    try {
-      const first = JSON.stringify({ account: "layton", batch: "scheduled" }) + "\n";
-      files.set("runs/queue.jsonl", first);
-      await using screen = await render(<RoundNotifications bot={BOT} />);
-      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "New X post ready" }));
-      await screen.rerender(<RoundNotifications bot={{ ...BOT }} />);
-      expect(toast).toHaveBeenCalledTimes(1);
-      files.set(
-        "runs/queue.jsonl",
-        first + JSON.stringify({ account: "layton", batch: "manual", count: 1 }) + "\n",
-      );
-      await screen.rerender(<RoundNotifications bot={{ ...BOT }} />);
-      expect(toast).toHaveBeenCalledTimes(2);
-      expect(toast).toHaveBeenLastCalledWith(
-        expect.objectContaining({ description: "@layton_writer · Open post chat" }),
-      );
-    } finally {
-      localStorage.removeItem(key);
-    }
-  });
+  it.each([
+    { last: null, target: "toast" },
+    { last: null, target: "desktop" },
+    { last: "layton/expired", target: "toast" },
+  ])(
+    "silently catches up from $last and pings once via $target for a new round",
+    async ({ last, target }) => {
+      notificationTarget.mockReturnValue(target);
+      using _mocks = freshMocks();
+      const key = `x-writer:ping:${BOT.ref.environmentId}:${BOT.ref.projectId}`;
+      if (last) localStorage.setItem(key, last);
+      else localStorage.removeItem(key);
+      const desktop = vi.fn();
+      vi.stubGlobal("Notification", desktop);
+      sound.mockClear();
+      try {
+        const history = ["one", "two", "three"]
+          .map((batch) => JSON.stringify({ account: "layton", batch }))
+          .join("\n");
+        files.set("runs/queue.jsonl", history);
+        await using screen = await render(<RoundNotifications bot={BOT} />);
+        expect(localStorage.getItem(key)).toBe("layton/three");
+        expect(toast).not.toHaveBeenCalled();
+        expect(desktop).not.toHaveBeenCalled();
+        expect(sound).not.toHaveBeenCalled();
+        files.set(
+          "runs/queue.jsonl",
+          history + "\n" + JSON.stringify({ account: "layton", batch: "manual", count: 1 }),
+        );
+        await screen.rerender(<RoundNotifications bot={{ ...BOT }} />);
+        await screen.rerender(<RoundNotifications bot={{ ...BOT }} />);
+        expect(sound).toHaveBeenCalledTimes(1);
+        expect(desktop).toHaveBeenCalledTimes(target === "desktop" ? 1 : 0);
+        expect(toast).toHaveBeenCalledTimes(target === "toast" ? 1 : 0);
+        if (target === "toast") {
+          expect(toast).toHaveBeenCalledWith(
+            expect.objectContaining({
+              title: "New X post ready",
+              description: "@layton_writer · Open post chat",
+            }),
+          );
+        }
+      } finally {
+        notificationTarget.mockReturnValue("toast");
+        vi.unstubAllGlobals();
+        localStorage.removeItem(key);
+      }
+    },
+  );
 
   it.each([390, 1000])(
     "shows post history and rules as minimal dialogs at %i px",
@@ -1517,11 +1623,12 @@ describe("xwriter.json", () => {
     using _mocks = freshMocks();
     files.set(XWRITER_FILE, OTHER);
     const key = `x-writer:ping:${BOT.ref.environmentId}:${BOT.ref.projectId}`;
-    localStorage.removeItem(key);
+    localStorage.setItem(key, "nova/start");
     try {
       files.set(
         "runs/queue.jsonl",
         [
+          JSON.stringify({ account: "nova", batch: "start" }),
           JSON.stringify({ account: "nova", batch: "one" }),
           JSON.stringify({ account: "orbit-2", batch: "two", count: 1 }),
           JSON.stringify({ account: "layton", batch: "three" }),
@@ -1554,6 +1661,22 @@ describe("xwriter.json", () => {
       </div>,
     );
   }
+
+  it("refreshes a missing config when reopening the chat after xwriter.json is added", async () => {
+    using mocks = freshMocks();
+    files.delete(XWRITER_FILE);
+    {
+      await using first = await writerChat();
+      expect(first.container.querySelector("[data-post-message]")).toBeNull();
+    }
+    const previous = mocks.refreshed().length;
+    files.set(XWRITER_FILE, TWO_ACCOUNTS);
+    await using reopened = await writerChat();
+    expect(mocks.refreshed().slice(previous)).toContainEqual(
+      expect.objectContaining({ input: expect.objectContaining({ relativePath: XWRITER_FILE }) }),
+    );
+    await expect.element(reopened.getByRole("button", { name: /Open post chat/ })).toBeVisible();
+  });
 
   it("turns a configured writer's transcript into posts and chips", async () => {
     using _mocks = freshMocks();
@@ -1592,14 +1715,31 @@ describe("xwriter.json", () => {
       // Even the handle the writer used to be recognised by turns nothing on.
       await using screen = await writerChat();
       await expect.element(screen.getByRole("textbox")).toBeVisible();
-      // The old writer's transcript reads as an ordinary chat: code stays code, commands stay text.
-      await expect
-        .element(screen.getByText(`Updated ${RUN} to revision 2.`, { exact: true }))
-        .toBeVisible();
-      await expect
-        .element(screen.getByText(`Revise run ${RUN} from the card: cut the last line`))
-        .toBeVisible();
-      await expect.element(screen.getByText("Round draft")).toBeVisible();
+      const drafts = screen.getByText("X draft", { exact: true });
+      expect(drafts.elements()).toHaveLength(2);
+      expect(drafts.nth(0).element().parentElement?.textContent).toContain(DRAFT.split("\n")[0]);
+      expect(drafts.nth(1).element().parentElement?.textContent).toContain("Round draft");
+      if (_case === "missing") await capturePost("history");
+      await drafts.nth(0).click();
+      const body = screen.container.querySelector("pre")!;
+      expect(body.textContent).toBe(DRAFT);
+      expect(getComputedStyle(body).whiteSpace).toBe("pre-wrap");
+      expect(getComputedStyle(body).overflowWrap).toBe("break-word");
+      if (_case === "missing") await capturePost("expanded");
+      expect(screen.container.innerText).toContain(DRAFT);
+      expect(screen.container.textContent).not.toContain("DRAFT for");
+      expect(screen.container.textContent).not.toContain(RUN);
+      expect(screen.container.textContent).not.toContain("```");
+      await drafts.nth(0).click();
+      expect(screen.container.innerText).not.toContain("every 15 minutes");
+      expect(screen.container.textContent).not.toContain("Revise run");
+      expect(screen.container.textContent).not.toContain("Updated " + RUN);
+      expect(screen.container.querySelector("pre")).toBeNull();
+      expect(screen.container.innerText).not.toContain("x-draft");
+      await drafts.nth(1).click();
+      expect(screen.container.querySelector("pre")?.textContent).toBe("Round draft");
+      await drafts.nth(1).click();
+      expect(screen.container.querySelector("pre")).toBeNull();
       for (const selector of ["[data-x-draft]", "[data-post-message]", "[data-x-draft-chip]"])
         expect(screen.container.querySelectorAll(selector)).toHaveLength(0);
       for (const name of [/Open post chat/, /Save Final/, /Save as Exemplar/])
@@ -1644,7 +1784,7 @@ describe("xwriter.json", () => {
       .toBeVisible();
     await screen.rerender(thread("grant"));
     await expect.element(screen.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
-    expect(screen.container.textContent).not.toMatch(/Finish Post|Finished/);
+    expect(screen.container.textContent).not.toMatch(/Finish post|Finished/);
 
     await screen.rerender(<XDraftQueue bot={BOT} chatRef={BOT.chatRef!} />);
     await screen.getByRole("button", { name: "X writer", exact: true }).click();

@@ -364,7 +364,7 @@ describe("BotDetailsPanel", () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
   });
 
-  it("scrolls content taller than the viewport inside the panel", async () => {
+  it("scrolls the full-width banner with the panel content while keeping Close visible", async () => {
     using _state = scopedState();
     cards.tall = true;
     await page.viewport(1440, 600);
@@ -376,8 +376,15 @@ describe("BotDetailsPanel", () => {
     expect(screen.container.getBoundingClientRect().height).toBe(600);
     expect(document.documentElement.scrollHeight).toBe(600);
 
+    const banner = getComputedStyle(scroller);
+    expect(banner.backgroundImage).toContain("linear-gradient");
+    expect(banner.backgroundSize).toBe("100% 96px");
+    expect(banner.backgroundAttachment).toBe("scroll");
+    scroller.scrollTop = 40;
+    await vi.waitFor(() => expect(getComputedStyle(scroller).backgroundPositionY).toBe("-40px"));
+
     scroller.scrollTop = scroller.scrollHeight;
-    await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(40));
     await expect.element(screen.getByRole("button", { name: "Close details" })).toBeVisible();
   });
 

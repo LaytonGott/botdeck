@@ -3,6 +3,7 @@ import type { useGT } from "gt-react";
 import type { SkillActionResult } from "./githubSkillActions";
 import type { SkillSourceError } from "./githubSkillSource";
 import type { SkillBlockCode, SkillDropReason, SkillWarningCode } from "./skillChecks";
+import type { SkillCheckFailure, SkillVerdict } from "./skillModelCheck";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -63,6 +64,8 @@ export function blockText(gt: GT, code: SkillBlockCode): string {
       return gt`Same path as another file when case is ignored`;
     case "nested-skill-md":
       return gt`Another SKILL.md inside the skill`;
+    case "runs-on-load":
+      return gt`Runs a command as soon as the skill loads`;
   }
 }
 
@@ -109,8 +112,50 @@ export function actionErrorText(
       return gt`Could not read the bot's folder.`;
     case "write-failed":
       return gt`Could not write to the bot's folder.`;
+    case "not-current":
+      return gt`This skill changed since it was checked. Check again.`;
+    case "incomplete":
+      return gt`Some of this skill's files couldn't be copied for review, so it can't be re-approved yet.`;
+    case "leftovers":
+      return gt`Files that weren't reviewed are still in the skill's folders.`;
+    case "uncleared":
+      return gt`Some of this skill's files can't be read, so nothing was removed. Delete them, then try again.`;
+    case "record-changed":
+      return gt`This bot's skills changed somewhere else while this ran, so it stopped. Try again.`;
+    case "linked":
+      return gt`A file or folder of this skill links somewhere else, so nothing was changed. Resolve the link, then try again.`;
     case "unexpected":
       return gt`Something went wrong. Try again.`;
+  }
+}
+
+export function verdictText(gt: GT, verdict: SkillVerdict): string {
+  switch (verdict) {
+    case "safe":
+      return gt`Safe`;
+    case "caution":
+      return gt`Caution`;
+    case "danger":
+      return gt`Danger`;
+  }
+}
+
+export function checkFailureText(gt: GT, reason: SkillCheckFailure): string {
+  switch (reason) {
+    case "no-read-only":
+      return gt`The safety check isn't available yet. You can still add the skill.`;
+    case "no-model":
+      return gt`It needs Claude Haiku 5.5 or Sonnet 5.5 to be set up.`;
+    case "timeout":
+      return gt`The model took too long to answer.`;
+    case "disconnected":
+      return gt`The connection dropped while the model was reading.`;
+    case "needs-approval":
+      return gt`The model tried to use a tool, so the check was stopped.`;
+    case "bad-answer":
+      return gt`The model's answer couldn't be read.`;
+    case "failed":
+      return gt`The model couldn't be reached.`;
   }
 }
 

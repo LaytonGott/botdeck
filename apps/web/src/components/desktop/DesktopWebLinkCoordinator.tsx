@@ -17,6 +17,8 @@ import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { BOTS_PATH } from "../../bots/entry/botsCommand";
+import { useBotsScreenStore } from "../../bots/screen/botsScreenStore";
+import { readTemplateLink } from "../../bots/templates/templateSource";
 import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -216,6 +218,14 @@ export function DesktopWebLinkCoordinator() {
     const pairingUrl = readPairingAppLink(url);
     if (pairingUrl !== null) {
       await pairFromLink(pairingUrl);
+      return;
+    }
+    // A shared bot template opens its review in Bots; nothing is added until the user says so.
+    const templateId = readTemplateLink(url);
+    if (templateId !== null) {
+      if (!router.state.location.pathname.startsWith(BOTS_PATH))
+        await router.navigate({ to: BOTS_PATH });
+      useBotsScreenStore.getState().reviewTemplate({ gistId: templateId, from: "link" });
       return;
     }
     // Prompt links open Code threads, which BotDeck does not show, so they land on Bots.

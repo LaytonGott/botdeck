@@ -19,6 +19,7 @@ import {
   type ReactNode,
   useContext,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -228,6 +229,12 @@ export function PolicyTooltip({ children }: { readonly children: string }) {
   );
 }
 
+/**
+ * Where a section with a hidden title puts its header action: the end of the page heading's row.
+ * Without it the action takes a row of its own above the section.
+ */
+export const SettingsHeaderActionSlot = createContext<HTMLElement | null>(null);
+
 /** A section; BotDeck leaves out the ones that only apply to Code mode. */
 export function SettingsSection(props: ComponentProps<typeof VisibleSettingsSection>) {
   return props.id !== undefined && isBotDeckHiddenSetting(props.id) ? null : (
@@ -255,6 +262,7 @@ function VisibleSettingsSection({
   children: ReactNode;
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+  const headerActionSlot = useContext(SettingsHeaderActionSlot);
 
   return (
     <section
@@ -266,7 +274,13 @@ function VisibleSettingsSection({
       {hideTitle ? (
         <>
           <h2 className="sr-only">{title}</h2>
-          {headerAction && <div className="flex justify-end px-4">{headerAction}</div>}
+          {headerAction ? (
+            headerActionSlot ? (
+              createPortal(headerAction, headerActionSlot)
+            ) : (
+              <div className="flex justify-end px-4">{headerAction}</div>
+            )
+          ) : null}
         </>
       ) : (
         <div

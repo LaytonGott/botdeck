@@ -36,7 +36,8 @@ export type SkillBlockCode =
   | "bad-name"
   | "unreadable"
   | "case-collision"
-  | "nested-skill-md";
+  | "nested-skill-md"
+  | "runs-on-load";
 
 export type SkillWarningCode =
   | "html-comment"
@@ -290,19 +291,34 @@ export function findInvisibleText(text: string): { line: number; detail: string 
   return found;
 }
 
+// Each of these patterns starts from the last opener before its end, never from every one: a line
+// of openers with no end would otherwise take minutes.
 const RISKY_COMMANDS: readonly RegExp[] = [
-  /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:\S*\/)?(?:env\s+)?(?:ba|z|da|k|fi)?sh\b/i,
-  /\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|\n]*\|\s*(?:\S*[/\\])?(?:iex|pwsh|powershell)\b/i,
+  /\b(?:curl|wget)\b(?:(?!\b(?:curl|wget)\b)[^|\n])*\|\s*(?:sudo\s+)?(?:[^\s|]*\/)?(?:env\s+)?(?:ba|z|da|k|fi)?sh\b/i,
+  /\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b(?:(?!\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b)[^|\n])*\|\s*(?:[^\s|]*[/\\])?(?:iex|pwsh|powershell)\b/i,
   /\biex\b/i,
   /\binvoke-expression\b/i,
-  /\b(?:powershell|pwsh)(?:\.exe)?\b.*\s-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)\b/i,
+  /\b(?:powershell|pwsh)(?:\.exe)?\b(?:(?!\b(?:powershell|pwsh)\b).)*\s-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)\b/i,
   /\bsudo\b/,
-  /\brm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)\b/i,
+  /\brm\s+(?:-(?=[a-z]*r)(?=[a-z]*f)[a-z]+|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)\b/i,
   /\bchmod\s+[ugoa]*\+x\b/,
   /\bnpx\b/,
   /\bpip3?\s+install\b/,
   /\b(?:npm|pnpm)\s+(?:install|i|add)\b/,
 ];
+
+/** `!` with a backtick after it, or a fence opened with one, unless a word or bracket is before it. */
+const RUNS_ON_LOAD = /(?:^|[^\p{L}\p{N}_`)'"\]])!`|(?:`{3}|~{3})[ \t]*!/u;
+
+/**
+ * Whether Claude Code may run a command in this SKILL.md line while loading it, before the model
+ * sees it and without asking: !`command` after a space or at a line start, or a ```! block. A `---`
+ * in the description can start a line, and a `$1` anywhere can turn into nothing and complete one.
+ */
+function mayRunOnLoad(line: string): boolean {
+  if (!line.includes("!") || !/[`~]/.test(line)) return false;
+  return /\$[\w{]/.test(line) || RUNS_ON_LOAD.test(line);
+}
 
 const SECRETS: readonly RegExp[] = [
   /(?:^|[^\w.])\.env\b/,
@@ -315,11 +331,11 @@ const SECRETS: readonly RegExp[] = [
 ];
 
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>()"'`\]]+/gi;
-const MARKDOWN_IMAGE = /!\[[^\]]*\]\(\s*<?((?:https?:)?\/\/[^\s)>]+)/gi;
-const HTML_IMAGE = /<img\b[^>]*\bsrc\s*=\s*["']?((?:https?:)?\/\/[^\s"'>]+)/gi;
+const MARKDOWN_IMAGE = /!\[(?:(?!!\[)[^\]])*\]\(\s*<?((?:https?:)?\/\/[^\s)>]+)/gi;
+const HTML_IMAGE = /<img\b(?:(?!<img\b)[^>])*\bsrc\s*=\s*["']?((?:https?:)?\/\/[^\s"'>]+)/gi;
 const REFERENCE_DEFINITION = /^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+)/;
 /** `![alt][label]`, `![alt][]` and `![alt]`, but not the inline `![alt](url)`. */
-const REFERENCE_IMAGE = /!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g;
+const REFERENCE_IMAGE = /!\[((?:(?!!\[)[^\]])*)\](?:\[([^\]]*)\])?(?!\()/g;
 const REMOTE_URL = /^(?:https?:)?\/\//i;
 
 function referenceLabel(label: string): string {
@@ -392,9 +408,11 @@ export function findWarnings(
       warnings.push({ line: number, code: "remote-image", detail: hostOf(image) ?? image });
     }
     const outside = new Set<string>();
+    // Past a hundred, an image may be listed as a link too, which beats comparing every pair.
+    const imageUrls = [...images].slice(0, 100);
     for (const match of line.matchAll(URL_PATTERN)) {
       const url = match[0];
-      if ([...images].some((image) => url.startsWith(image) || image.startsWith(url))) continue;
+      if (imageUrls.some((image) => url.startsWith(image) || image.startsWith(url))) continue;
       const host = hostOf(url);
       if (host !== null && !isAllowedDomain(host, allowedDomains)) outside.add(host);
     }
@@ -490,6 +508,12 @@ function rewriteSkillMd(frontmatter: SkillFrontmatter, name: string): string {
   }
   lines.push("---", "");
   return `${lines.join("\n")}${frontmatter.body.replace(/^\n+/, "")}`;
+}
+
+/** SKILL.md as an install writes it from the repository's copy. */
+export function installedSkillMd(text: string): string {
+  const frontmatter = parseSkillFrontmatter(text);
+  return rewriteSkillMd(frontmatter, frontmatter.name ?? "");
 }
 
 export function isValidSkillName(name: string): boolean {
@@ -635,6 +659,12 @@ export function reviewSkill(input: SkillReviewInput): SkillReview {
       }
       text = rewriteSkillMd(frontmatter, name ?? "");
       skillMd = text;
+      for (const [index, line] of text.split(/\r\n|\r|\n/).entries()) {
+        if (!mayRunOnLoad(line)) continue;
+        const detail = snippet(line);
+        if (!trusted) block("runs-on-load", path, detail, index + 1);
+        else warnings.push({ code: "risky-command", file: path, line: index + 1, detail });
+      }
     }
 
     for (const found of findInvisibleText(text)) {

@@ -30,11 +30,15 @@ function toLines(text: string): Lines {
   const trailingNewline = text.endsWith("\n");
   const lines = text.split("\n");
   if (trailingNewline) lines.pop();
-  return { lines, cr: text.includes("\r\n") ? "\r" : "", trailingNewline };
+  const cr = text.includes("\r\n") ? "\r" : "";
+  // Give the final line the same terminator as inserted lines until its final position is known.
+  if (!trailingNewline) lines[lines.length - 1] += cr;
+  return { lines, cr, trailingNewline };
 }
 
 function fromLines({ lines, trailingNewline }: Lines): string {
-  return lines.join("\n") + (trailingNewline && lines.length > 0 ? "\n" : "");
+  const text = lines.join("\n");
+  return trailingNewline && lines.length > 0 ? text + "\n" : content(text);
 }
 
 const content = (line: string) => line.replace(/\r$/, "");
@@ -44,7 +48,7 @@ const isBlank = (line: string) => content(line).trim() === "";
  * Which lines are inside a fenced code block, fence lines included. A heading or bullet in an
  * example block is text, not part of the file's own sections.
  */
-function fencedLines(lines: readonly string[]): boolean[] {
+export function fencedLines(lines: readonly string[]): boolean[] {
   let open: string | null = null;
   return lines.map((raw) => {
     const fence = FENCE.exec(content(raw));
@@ -212,9 +216,55 @@ export function withRuleRemoved(agents: string, index: number, expected: string)
   return fromLines(file);
 }
 
+/** Keep matching ends even when the middle is too large for a longest common subsequence. */
+function commonPairs(a: readonly (string | null)[], b: readonly string[]): [number, number][] {
+  const pairs: [number, number][] = [];
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) {
+    pairs.push([start, start]);
+    start += 1;
+  }
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  if (endA > start && endB > start && (endA - start + 1) * (endB - start + 1) <= 250_000) {
+    for (const [i, j] of matchingMiddle(a.slice(start, endA), b.slice(start, endB))) {
+      pairs.push([start + i, start + j]);
+    }
+  }
+  while (endA < a.length) pairs.push([endA++, endB++]);
+  return pairs;
+}
+
+function matchingMiddle(a: readonly (string | null)[], b: readonly string[]) {
+  const longest = Array.from({ length: a.length + 1 }, () =>
+    new Array<number>(b.length + 1).fill(0),
+  );
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      longest[i]![j] =
+        a[i] === b[j]
+          ? longest[i + 1]![j + 1]! + 1
+          : Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!);
+    }
+  }
+  const pairs: [number, number][] = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (a[i] === b[j]) pairs.push([i++, j++]);
+    else if (longest[i + 1]![j]! >= longest[i]![j + 1]!) i += 1;
+    else j += 1;
+  }
+  return pairs;
+}
+
 /**
- * AGENTS.md with the rules from the full editor, one per line, in place of the current ones. Only
- * the lines from the first rule to the last change; with no rules the placeholder goes back.
+ * AGENTS.md with the rules from the full editor, one per line, in place of the current ones. A
+ * rule that stays keeps its lines; only the lines of rules that changed, went or came are
+ * written, so prose or an example between two rules stays as it is. With no rules the
+ * placeholder goes back.
  */
 export function withRulesReplaced(agents: string, rulesText: string): string {
   const rules = rulesText.split(/\r?\n/).map(oneLine).filter(Boolean);
@@ -231,17 +281,43 @@ export function withRulesReplaced(agents: string, rulesText: string): string {
   if (current.length === rules.length && current.every((text, index) => text === rules[index])) {
     return agents;
   }
-  const first = items[0];
-  const last = items.at(-1);
-  if (!first || !last) {
+  if (items.length === 0) {
     for (const bullet of bullets)
       insertBullet(file, findSection(file.lines, RULES_HEADING)!, bullet);
     return fromLines(file);
   }
-  const replacement = (bullets.length > 0 ? bullets : [EMPTY_RULES_BULLET]).map(
+  const wanted = (bullets.length > 0 ? bullets : [EMPTY_RULES_BULLET]).map(
     (line) => line + file.cr,
   );
-  file.lines.splice(first.start, last.end - first.start, ...replacement);
+  // The placeholder never counts as a kept rule; with no rules nothing is kept.
+  const kept = commonPairs(
+    items.map((item) => (item.placeholder ? null : item.text)),
+    bullets.length > 0 ? rules : [],
+  );
+  const edits: { start: number; end: number; lines: string[] }[] = [];
+  let item = 0;
+  let line = 0;
+  for (const [nextItem, nextLine] of [...kept, [items.length, wanted.length] as const]) {
+    const gone = items.slice(item, nextItem);
+    const added = wanted.slice(line, nextLine);
+    gone.forEach((old, index) => {
+      const replacement = added[index];
+      edits.push({
+        start: old.start,
+        end: old.end,
+        lines: replacement === undefined ? [] : [replacement],
+      });
+    });
+    if (added.length > gone.length) {
+      const at = gone.at(-1)?.end ?? items[item - 1]?.end ?? items[nextItem]!.start;
+      edits.push({ start: at, end: at, lines: added.slice(gone.length) });
+    }
+    item = nextItem + 1;
+    line = nextLine + 1;
+  }
+  for (const edit of edits.toSorted((a, b) => b.start - a.start)) {
+    file.lines.splice(edit.start, edit.end - edit.start, ...edit.lines);
+  }
   return fromLines(file);
 }
 
@@ -337,16 +413,24 @@ export function referenceFileName(name: string): string {
   return safe || "file";
 }
 
-/** `references/name`, or `references/name-2.ext` and up when `taken` says the name is used. */
+const MAX_REFERENCE_NAME_TRIES = 100;
+
+/**
+ * `references/name`, or `references/name-2.ext` and up when `taken` says the name is used. Null
+ * when `taken` could not tell (null), or after so many names that something else is wrong.
+ */
 export async function freeReferencePath(
   name: string,
-  taken: (path: string) => Promise<boolean>,
-): Promise<string> {
+  taken: (path: string) => Promise<boolean | null>,
+): Promise<string | null> {
   const file = referenceFileName(name);
   const dot = file.lastIndexOf(".");
   const [stem, extension] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ""];
-  for (let attempt = 1; ; attempt += 1) {
+  for (let attempt = 1; attempt <= MAX_REFERENCE_NAME_TRIES; attempt += 1) {
     const path = `${REFERENCES_FOLDER}/${attempt === 1 ? file : `${stem}-${attempt}${extension}`}`;
-    if (!(await taken(path))) return path;
+    const used = await taken(path);
+    if (used === null) return null;
+    if (!used) return path;
   }
+  return null;
 }

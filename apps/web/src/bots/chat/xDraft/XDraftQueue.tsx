@@ -12,7 +12,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { WritingMemory, useWritingMemory } from "./WritingMemory";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { Fragment, useContext } from "react";
-import { OpenPost, PostScope, postTurn, type Post } from "./postScope";
+import { postTime, OpenPost, PostScope, postTurn, type Post } from "./postScope";
 import { readRunMeta } from "./xDraftFence";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -88,9 +88,13 @@ function QueuePings({ bot, config }: { bot: Bot; config: XWriterConfig }) {
     const entries = rounds(raw, config);
     const key = `x-writer:ping:${environmentId}:${projectId}`;
     const last = localStorage.getItem(key);
-    for (const row of entries.slice(
-      entries.findIndex((item) => roundKey(item) === last || item.batch === last) + 1,
-    )) {
+    const seen = entries.findIndex((item) => roundKey(item) === last || item.batch === last);
+    if (seen < 0) {
+      const newest = entries.at(-1);
+      if (newest) localStorage.setItem(key, roundKey(newest));
+      return;
+    }
+    for (const row of entries.slice(seen + 1)) {
       const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
       const title = gt`New X post ready`;
       const handle = xAccount(config, row.account)?.handle ?? row.account;
@@ -138,15 +142,17 @@ function QueuePings({ bot, config }: { bot: Bot; config: XWriterConfig }) {
   return null;
 }
 
-function PostRow({
+export function PostRow({
   bot,
   round,
   handle,
+  showHandle,
   onSelect,
 }: {
   bot: Bot;
   round: Round;
-  handle: string | null;
+  handle: string | undefined;
+  showHandle: boolean;
   onSelect: () => void;
 }) {
   const writer = useContext(OpenPost);
@@ -157,10 +163,10 @@ function PostRow({
     `runs/${round.account}/${round.batch}-a1/draft.txt`,
   );
   const title = text?.trim().split("\n")[0] || gt`Open post chat`;
-  const time = /^\d{4}-\d\d-\d\d_(\d\d)(\d\d)/.exec(round.batch);
+  const time = postTime(round.batch);
   return (
     <SharedTooltipTrigger
-      label={title}
+      label={handle ? `${handle} \u00b7 ${title}` : title}
       render={
         <button
           type="button"
@@ -172,11 +178,13 @@ function PostRow({
           }}
         >
           <span className="min-w-0 flex-1 truncate">{title}</span>
-          {handle && <span className="text-xs text-muted-foreground">{handle}</span>}
-          {time && (
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {time[1]}:{time[2]}
+          {showHandle && (
+            <span className="w-28 max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
+              {handle}
             </span>
+          )}
+          {time && (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{time}</span>
           )}
         </button>
       }
@@ -334,7 +342,8 @@ export function XDraftQueue({ bot, chatRef }: Props) {
                           <PostRow
                             round={round}
                             bot={bot}
-                            handle={mixed ? handleOf(round.account) : null}
+                            showHandle={mixed}
+                            handle={mixed ? xAccount(config, round.account)?.handle : undefined}
                             onSelect={() => setTab(null)}
                           />
                         </Fragment>

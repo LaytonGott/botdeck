@@ -1402,6 +1402,7 @@ describe("orchestration v2 provider switching", () => {
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("bot-memory");
         const stress = memoryStress;
+        const failResumeOnce = yield* Ref.make(false);
         const nativeThreadGeneration = yield* Ref.make(0);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
@@ -1417,6 +1418,7 @@ describe("orchestration v2 provider switching", () => {
               4: "Cleared",
             },
             nativeThreadGeneration,
+            failResumeOnce,
             tokenUsageByRunOrdinal: stress
               ? Object.fromEntries(
                   Array.from({ length: switchPressure ? 51 : 50 }, (_, index) => [
@@ -1607,7 +1609,8 @@ describe("orchestration v2 provider switching", () => {
           assert.include(turns[1]!.text, "Maple public calendar");
           for (const turn of turns) assert.notInclude(turn.text, "private ledger");
           assert.notInclude(turns[3]!.text, "Maple public calendar");
-          assert.include(turns[1]!.text, "Piper");
+          assert.notInclude(turns[1]!.text, "Piper");
+          assert.notInclude(turns[1]!.text, "memory:1");
           assert.notEqual(turns[1]!.providerThreadId, turns[2]!.providerThreadId);
           assert.include(turns[2]!.text, "Piper");
           assert.include(turns[2]!.text, "memory:1");
@@ -1618,6 +1621,46 @@ describe("orchestration v2 provider switching", () => {
             visible.messages.find((message) => message.id === "memory:2")?.text,
             "Who handles Maple?",
           );
+
+          yield* dispatch(5, "Constraint: Keep Cedar local", CODEX_MODEL_SELECTION);
+          yield* wait(5);
+          yield* dispatch(6, "Decision: Cedar ships Friday", CLAUDE_MODEL_SELECTION);
+          yield* wait(6);
+          yield* dispatch(7, "Continue", CODEX_MODEL_SELECTION);
+          yield* wait(7);
+          yield* dispatch(8, "What about Cedar?", CODEX_MODEL_SELECTION);
+          yield* wait(8);
+          const returned = yield* Ref.get(capturedTurns);
+          for (const turn of returned.slice(6)) {
+            assert.equal(turn.nativeThreadId, returned[4]!.nativeThreadId);
+            assert.include(turn.text, '"message":"memory:6"');
+            assert.notInclude(turn.text, '"message":"memory:5"');
+          }
+          const active = (yield* orchestrator.getThreadProjection(threadId)).providerThreads.find(
+            (thread) => thread.id === returned[7]!.providerThreadId,
+          );
+          assert.isDefined(active?.providerSessionId);
+          yield* orchestrator.dispatch({
+            type: "provider-session.detach",
+            commandId: CommandId.make("memory:detach"),
+            threadId,
+            providerSessionId: active!.providerSessionId!,
+          });
+          yield* worker.drain();
+          yield* Ref.set(failResumeOnce, true);
+          yield* dispatch(9, "Continue", CODEX_MODEL_SELECTION);
+          yield* wait(9);
+          yield* dispatch(10, "Next step", CODEX_MODEL_SELECTION);
+          yield* wait(10);
+          const recovered = yield* Ref.get(capturedTurns);
+          assert.lengthOf(recovered, 10);
+          for (const turn of recovered.slice(8)) {
+            assert.equal(turn.providerThreadId, returned[7]!.providerThreadId);
+            assert.notEqual(turn.nativeThreadId, returned[7]!.nativeThreadId);
+            assert.include(turn.text, '"message":"memory:5"');
+            assert.include(turn.text, '"message":"memory:6"');
+            assert.notInclude(turn.text, '"message":"memory:1"');
+          }
         }).pipe(
           Effect.provide(
             Layer.mergeAll(

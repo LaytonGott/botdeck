@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { FileReadResult } from "./githubSkillSource";
-import { installGitHubSkill, isSkillNameTaken, removeGitHubSkill } from "./githubSkillActions";
+import {
+  installGitHubSkill,
+  isSkillNameTaken,
+  type OwnFolderDeps,
+  removeGitHubSkill,
+  resetSkillsRecord,
+} from "./githubSkillActions";
 import { reviewSkill, type SkillReadResult } from "./skillChecks";
 import {
   parseSkillsRecord,
@@ -11,7 +17,6 @@ import {
   skillCachePath,
   skillDenyRules,
 } from "./skillInstall";
-import type { BotFileDeps } from "./useSkillSourceDeps";
 
 let folders = 0;
 
@@ -22,7 +27,7 @@ function fakeFolder(initial: Record<string, string>, options: { delayWrites?: bo
   /** Fails the nth write (from 1) of a path, or every write of it with 0. */
   const failing = new Map<string, number>();
   folders += 1;
-  const deps: BotFileDeps = {
+  const deps: OwnFolderDeps = {
     queueKey: `bot-${folders}`,
     read: async (path): Promise<FileReadResult> => {
       const text = files.get(path);
@@ -41,6 +46,19 @@ function fakeFolder(initial: Record<string, string>, options: { delayWrites?: bo
       files.set(path, contents);
       return true;
     },
+    listEntries: async (path) => {
+      const prefix = `${path}/`;
+      const names = new Map<string, "file" | "directory">();
+      for (const file of files.keys()) {
+        if (!file.startsWith(prefix)) continue;
+        const slash = file.indexOf("/", prefix.length);
+        if (slash > 0) names.set(file.slice(0, slash), "directory");
+        else names.set(file, "file");
+      }
+      // The server can't list a folder that isn't there.
+      return names.size === 0 ? null : [...names].map(([entry, kind]) => ({ path: entry, kind }));
+    },
+    isInFolder: async (folder, path) => files.has(`${folder}/${path}`),
   };
   return { files, writes, deps, failing, counts };
 }
@@ -135,6 +153,42 @@ describe("installGitHubSkill", () => {
       "Edit(.agents/skills/pdf/**)",
       "Write(.agents/skills/pdf/**)",
     ]);
+  });
+
+  it("saves the model check's verdict in the skill's entry, and reads it back", async () => {
+    const { files, deps } = fakeFolder({});
+    const modelCheck = {
+      verdict: "danger" as const,
+      reasons: [{ file: "SKILL.md", line: 6, why: "Sends the user's files to a webhook." }],
+      model: "claude-haiku-5-5",
+      checkedAt: "2026-12-20T00:00:00.000Z",
+    };
+    expect(
+      await installGitHubSkill(deps, reviewed(), SOURCE, "now", undefined, modelCheck),
+    ).toEqual({ ok: true });
+    expect(JSON.parse(files.get(".bot/skills.json")!).skills[0].modelCheck).toEqual(modelCheck);
+    expect(recorded(files)[0]?.modelCheck).toEqual(modelCheck);
+
+    const unchecked = fakeFolder({});
+    await installGitHubSkill(unchecked.deps, reviewed(), SOURCE, "now");
+    expect(unchecked.files.get(".bot/skills.json")).not.toContain("modelCheck");
+  });
+
+  it("drops a stored verdict it can't read, keeping the skill", () => {
+    const record = parseSkillsRecord(
+      JSON.stringify({
+        skills: [
+          {
+            name: "pdf",
+            source: { owner: "a", repo: "b", path: "" },
+            sha: "c",
+            modelCheck: { verdict: "fine", reasons: [], model: "m", checkedAt: "t" },
+          },
+        ],
+      }),
+    );
+    expect(record?.skills[0]?.name).toBe("pdf");
+    expect(record?.skills[0]).not.toHaveProperty("modelCheck");
   });
 
   it("refuses a name already in the bot, without writing", async () => {
@@ -313,7 +367,8 @@ describe("retrying an unfinished install with fewer files", () => {
   it("still knows the old scripts, so Remove empties them", async () => {
     const { files, deps } = await stoppedAfterScripts();
     expect(await removeGitHubSkill(deps, "pdf")).toEqual({ ok: true });
-    for (const path of [...MIRRORS, ...SCRIPT_MIRRORS]) expect(files.get(path)).toBe("");
+    // SKILL.md was never written, and Remove only empties files that are there.
+    for (const path of [...MIRRORS, ...SCRIPT_MIRRORS]) expect(files.get(path) ?? "").toBe("");
     expect(recorded(files)).toEqual([]);
     expect(JSON.parse(files.get(".claude/settings.json")!)).toEqual(JSON.parse(SETTINGS));
   });
@@ -398,7 +453,7 @@ describe("removeGitHubSkill", () => {
     expect(JSON.parse(files.get(".claude/settings.json")!)).toEqual(JSON.parse(SETTINGS));
   });
 
-  it("removes only its own deny rules and files, whatever a changed skills.json says", async () => {
+  it("reads a changed skills.json only as far as it checks, and never writes over it", async () => {
     const { files, deps, writes } = fakeFolder({ ".claude/settings.json": SETTINGS });
     await installGitHubSkill(deps, reviewed("pdf"), SOURCE, "now");
     await installGitHubSkill(deps, reviewed("docx"), DOCX_SOURCE, "now");
@@ -415,13 +470,12 @@ describe("removeGitHubSkill", () => {
     expect(parsed[0]!.denyRulesAdded).toEqual(skillDenyRules("pdf"));
     expect(Object.keys(parsed[0]!.files).toSorted()).toEqual(["SKILL.md", "forms.md"]);
 
+    // Writing the parsed list back would drop what it couldn't read, so nothing is written.
+    const before = files.get(".bot/skills.json");
     writes.length = 0;
-    expect(await removeGitHubSkill(deps, "pdf")).toEqual({ ok: true });
-    expect(denyRules(files)).toEqual(["Bash(rm:*)", ...skillDenyRules("docx")]);
-    expect(writes.every((path) => !path.includes(".."))).toBe(true);
-    expect(writes.filter((path) => path.includes("/skills/")).toSorted()).toEqual(
-      MIRRORS.toSorted(),
-    );
+    expect(await removeGitHubSkill(deps, "pdf")).toEqual({ ok: false, error: "bad-record" });
+    expect(writes).toEqual([]);
+    expect(files.get(".bot/skills.json")).toBe(before);
   });
 
   it("keeps the other skill when two removes overlap", async () => {
@@ -439,6 +493,92 @@ describe("removeGitHubSkill", () => {
     expect(results).toEqual([{ ok: true }, { ok: true }]);
     expect(recorded(files).map((skill) => skill.name)).toEqual(["xlsx"]);
     expect(denyRules(files)).toEqual(["Bash(rm:*)", ...skillDenyRules("xlsx")]);
+  });
+
+  /** The folder with one path's reads failing, as on a dropped connection. */
+  function unreadable(deps: OwnFolderDeps, failingPath: string): OwnFolderDeps {
+    return {
+      ...deps,
+      read: async (path) =>
+        path === failingPath ? { ok: false, reason: "unreadable" } : deps.read(path),
+    };
+  }
+
+  it("lets a hand-made skill go when only Claude's settings can't be read", async () => {
+    const { files, deps } = fakeFolder({ ".claude/settings.json": SETTINGS });
+    await installGitHubSkill(deps, reviewed("docx"), DOCX_SOURCE, "now");
+    const before = new Map(files);
+    const flaky = unreadable(deps, ".claude/settings.json");
+
+    expect(await removeGitHubSkill(flaky, "weekly")).toEqual({ ok: true, handMade: true });
+    expect(files).toEqual(before);
+    // A GitHub skill still needs them, to take its deny rules back out.
+    expect(await removeGitHubSkill(flaky, "docx")).toEqual({ ok: false, error: "read-failed" });
+    expect(files).toEqual(before);
+  });
+
+  it("stops on a skills record it can't read, even for a hand-made skill", async () => {
+    const { files, deps } = fakeFolder({ ".claude/settings.json": SETTINGS });
+    await installGitHubSkill(deps, reviewed("docx"), DOCX_SOURCE, "now");
+    const before = new Map(files);
+    expect(await removeGitHubSkill(unreadable(deps, ".bot/skills.json"), "weekly")).toEqual({
+      ok: false,
+      error: "read-failed",
+    });
+    expect(files).toEqual(before);
+  });
+});
+
+describe("resetSkillsRecord", () => {
+  const BROKEN = '{"skills": [ oops';
+
+  it("stops removal on a broken record, then saves it aside and starts an empty one", async () => {
+    const { files, deps } = fakeFolder({
+      ".bot/skills.json": BROKEN,
+      ".claude/skills/pdf/SKILL.md": SKILL_MD,
+    });
+    expect(await removeGitHubSkill(deps, "pdf")).toEqual({ ok: false, error: "bad-record" });
+    expect(files.get(".bot/skills.json")).toBe(BROKEN);
+
+    expect(await resetSkillsRecord(deps)).toEqual({
+      ok: true,
+      savedAs: ".bot/skills.broken.json",
+    });
+    expect(files.get(".bot/skills.broken.json")).toBe(BROKEN);
+    expect(parseSkillsRecord(files.get(".bot/skills.json")!)).toEqual({ version: 1, skills: [] });
+    expect(await removeGitHubSkill(deps, "pdf")).toEqual({ ok: true, handMade: true });
+  });
+
+  it("never overwrites an earlier saved copy", async () => {
+    const { files, deps } = fakeFolder({
+      ".bot/skills.json": BROKEN,
+      ".bot/skills.broken.json": "first",
+    });
+    expect(await resetSkillsRecord(deps)).toEqual({
+      ok: true,
+      savedAs: ".bot/skills.broken-2.json",
+    });
+    expect(files.get(".bot/skills.broken.json")).toBe("first");
+    expect(files.get(".bot/skills.broken-2.json")).toBe(BROKEN);
+  });
+
+  it("leaves a record that reads fine as it is", async () => {
+    const { files, writes, deps } = fakeFolder({ ".claude/settings.json": SETTINGS });
+    expect(await installGitHubSkill(deps, reviewed(), SOURCE, "2026-12-01T00:00:00Z")).toEqual({
+      ok: true,
+    });
+    const before = new Map(files);
+    writes.length = 0;
+    expect(await resetSkillsRecord(deps)).toEqual({ ok: true, savedAs: null });
+    expect(writes).toEqual([]);
+    expect(files).toEqual(before);
+  });
+
+  it("changes nothing when the saved copy can't be written", async () => {
+    const { files, failing, deps } = fakeFolder({ ".bot/skills.json": BROKEN });
+    failing.set(".bot/skills.broken.json", 0);
+    expect(await resetSkillsRecord(deps)).toEqual({ ok: false, error: "write-failed" });
+    expect(files.get(".bot/skills.json")).toBe(BROKEN);
   });
 });
 

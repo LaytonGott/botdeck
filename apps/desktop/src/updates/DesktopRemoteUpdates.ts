@@ -16,9 +16,11 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import { releasesPageMessage } from "./updateSignature.ts";
 import {
   nextRemoteDesktopUpdateStep,
   normalizeRemoteUpdateReason,
@@ -55,6 +57,11 @@ export const listen: Effect.Effect<
   | Scope.Scope
 > = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
+  // The app always provides the updater; app-shell tests that stub DesktopUpdates do not.
+  const manualOnly = Option.match(yield* Effect.serviceOption(ElectronUpdater.ElectronUpdater), {
+    onNone: () => Effect.succeed(false),
+    onSome: (updater) => updater.manualOnly,
+  });
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const activeRequestIdRef = yield* Ref.make(Option.none<string>());
@@ -291,6 +298,15 @@ export const listen: Effect.Effect<
               );
               return false;
             case "download":
+              // A local download here would only open the Releases page on the host.
+              if (yield* manualOnly) {
+                yield* publishReport(
+                  state,
+                  { outcome: "failed", reason: releasesPageMessage(state.availableVersion) },
+                  request.requestId,
+                );
+                return true;
+              }
               attempts = { ...attempts, downloads: attempts.downloads + 1 };
               yield* updates.download.pipe(
                 Effect.flatMap((result) => {

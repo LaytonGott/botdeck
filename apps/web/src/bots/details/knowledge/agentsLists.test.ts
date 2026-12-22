@@ -14,8 +14,33 @@ import {
   withRuleRemoved,
   withRulesReplaced,
 } from "./agentsLists";
-import { addReferenceFile, changeAgentsFile } from "./knowledgeActions";
+import { addReferenceFile, changeAgentsFile, referenceFileText } from "./knowledgeActions";
 import { memoryBotFolder } from "./memoryBotFolder";
+
+it("appends and replaces final rules without adding a trailing CR or losing CRLF", () => {
+  const source = "## Your rules\r\n- First";
+  const expected = source + "\r\n- Second";
+  expect(withRuleAdded(source, "Second")).toBe(expected);
+  expect(withRulesReplaced(source, "First\nSecond")).toBe(expected);
+  expect(withRulesReplaced(expected, "Changed")).toBe("## Your rules\r\n- Changed");
+});
+
+it("keeps bullet formatting around a single edit in ten thousand rules and bounds broad rewrites", () => {
+  const rules = Array.from({ length: 10_000 }, (_, i) => "Rule " + i);
+  const source = "## Your rules\n" + rules.map((rule) => "* " + rule).join("\n");
+  rules[5000] = "Updated";
+  expect(withRulesReplaced(source, rules.join("\n"))).toBe(
+    source.replace("* Rule 5000", "- Updated"),
+  );
+  const reversed = rules.reverse();
+  const prose = "\n\nKeep this paragraph.\n\n";
+  const rewritten = withRulesReplaced(
+    source.replace("\n* Rule 5000", prose + "* Rule 5000"),
+    reversed.join("\n"),
+  );
+  expect(rewritten).toContain(prose);
+  expect(parseRules(rewritten)).toEqual(reversed);
+});
 
 const template = fillTemplate({
   name: "Scout",
@@ -162,6 +187,65 @@ describe("references", () => {
     expect(await freeReferencePath("a.txt", async () => false)).toBe("references/a.txt");
   });
 
+  it("stops on a read that fails, writing nothing, and on a name search that never ends", async () => {
+    const folder = memoryBotFolder("scout", {
+      "AGENTS.md": template,
+      "GEMINI.md": template,
+      "references/Brand-Guide.md": "taken",
+    });
+    const before = new Map(folder.files);
+    let reads = 0;
+    // The connection dropped: every read of the references folder fails.
+    const dropped = {
+      ...folder,
+      read: async (path: string) => {
+        if (!path.startsWith("references/")) return folder.read(path);
+        reads += 1;
+        return { ok: false, reason: "unreadable" } as const;
+      },
+    };
+    expect(
+      await addReferenceFile(
+        dropped,
+        { name: "Brand Guide.md", text: "# Brand" },
+        "Brand Guide.md",
+      ),
+    ).toBe("names-unchecked");
+    expect(reads).toBe(1);
+    expect(folder.files).toEqual(before);
+
+    // A file there that is not text still holds its name.
+    const binary = {
+      ...folder,
+      read: async (path: string) =>
+        path === "references/Brand-Guide.md"
+          ? ({ ok: false, reason: "binary" } as const)
+          : folder.read(path),
+    };
+    expect(
+      await addReferenceFile(binary, { name: "Brand Guide.md", text: "# Brand" }, "Brand Guide.md"),
+    ).toBe("ok");
+    expect(folder.files.get("references/Brand-Guide-2.md")).toBe("# Brand");
+
+    let tries = 0;
+    expect(
+      await freeReferencePath("a.txt", async () => {
+        tries += 1;
+        return true;
+      }),
+    ).toBeNull();
+    expect(tries).toBe(100);
+  });
+
+  it("reads a picked file as strict UTF-8 text", async () => {
+    expect(await referenceFileText(new Blob(["# Brand\n"]))).toEqual({ text: "# Brand\n" });
+    // Latin-1 "café": the é byte alone is not UTF-8, so nothing is turned into U+FFFD.
+    expect(await referenceFileText(new Blob([new Uint8Array([0x63, 0x61, 0x66, 0xe9])]))).toBe(
+      "not-utf8",
+    );
+    expect(await referenceFileText(new Blob(["a\u0000b"]))).toBe("binary");
+  });
+
   it("writes nothing when the change no longer applies", async () => {
     const folder = memoryBotFolder("scout", { "AGENTS.md": template });
     expect(await changeAgentsFile(folder, () => null)).toBe("changed");
@@ -246,6 +330,69 @@ describe("withRulesReplaced", () => {
     expect(outside(replaced, "## Your rules")).toBe(outside(CUSTOM, "## Your rules"));
     expect(replaced.split("\r\n").length).toBe(replaced.split("\n").length);
     expect(withRulesReplaced(CUSTOM, parseRules(CUSTOM).join("\n"))).toBe(CUSTOM);
+  });
+
+  it("keeps an example or a paragraph between two rules byte for byte on every edit", () => {
+    const between = [
+      "Before posting, say why:",
+      "",
+      "```md",
+      "- Not a rule, an example.",
+      "## Not a heading",
+      "```",
+      "",
+      "Plain prose about the next rule.  ",
+    ];
+    const text = [
+      "# Scout",
+      "",
+      "## Your rules",
+      "",
+      "- Ask before posting.",
+      "",
+      ...between,
+      "",
+      "- Cite sources.",
+      "",
+      "## Notes",
+      "",
+      "Keep this.",
+      "",
+    ].join("\r\n");
+    const middle = between.join("\r\n");
+    expect(parseRules(text)).toEqual(["Ask before posting.", "Cite sources."]);
+
+    const cases: [string, string[]][] = [
+      ["Ask before posting.\nCite sources.", ["Ask before posting.", "Cite sources."]],
+      ["Ask first.\nCite sources.", ["Ask first.", "Cite sources."]],
+      ["Ask before posting.\nCite every source.", ["Ask before posting.", "Cite every source."]],
+      ["Cite sources.", ["Cite sources."]],
+      ["Ask before posting.", ["Ask before posting."]],
+      [
+        "New first.\nAsk before posting.\nCite sources.\nNew last.",
+        ["New first.", "Ask before posting.", "Cite sources.", "New last."],
+      ],
+      ["", []],
+    ];
+    for (const [edited, rules] of cases) {
+      const saved = withRulesReplaced(text, edited);
+      expect(saved).toContain(`\r\n\r\n${middle}\r\n\r\n`);
+      expect(saved).toContain("## Notes\r\n\r\nKeep this.\r\n");
+      expect(saved.split("\r\n").length).toBe(saved.split("\n").length);
+      expect(parseRules(saved)).toEqual(rules);
+    }
+    // Rules that stay keep their own place around the example.
+    expect(withRulesReplaced(text, "Cite sources.")).toBe(
+      text.replace("- Ask before posting.\r\n", ""),
+    );
+    expect(withRulesReplaced(text, "Ask before posting.\nAlso this.\nCite sources.")).toBe(
+      text.replace("- Ask before posting.\r\n", "- Ask before posting.\r\n- Also this.\r\n"),
+    );
+    expect(withRulesReplaced(text, "")).toBe(
+      text
+        .replace("- Ask before posting.\r\n", `${EMPTY_RULES_BULLET}\r\n`)
+        .replace("- Cite sources.\r\n", ""),
+    );
   });
 
   it("gives back the placeholder when every rule goes, and the first rule takes it again", () => {

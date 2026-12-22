@@ -79,4 +79,34 @@ describe("WebSocket RPC contracts", () => {
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
   });
+
+  it("only lets template sharing name a gist id and flat gist file names", () => {
+    const share = WsRpcGroup.requests.get(WS_METHODS.botsShareTemplate);
+    if (share === undefined) throw new Error("bots.shareTemplate is not registered");
+    const decode = Schema.decodeUnknownExit(share.payloadSchema);
+    const templateId = "01234567-1234-4123-8123-123456789abc";
+    const publish = {
+      action: "publish",
+      audience: "link",
+      name: "Scout",
+      description: "",
+      category: "general",
+    };
+
+    expect(
+      Exit.isSuccess(decode({ ...publish, files: { ".agents~skills~a~SKILL.md": "Hi" } })),
+    ).toBe(true);
+    expect(decode({ ...publish, files: { "../outside.md": "Hi" } })).toEqual(
+      Exit.succeed({ ...publish, files: {} }),
+    );
+    expect(Exit.isFailure(decode({ ...publish, audience: "everyone", files: {} }))).toBe(true);
+    expect(
+      Exit.isSuccess(
+        decode({ action: "delete", gistId: "aa11bb22cc33dd44ee55", templateId, audience: "link" }),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(decode({ action: "delete", gistId: "../user", templateId, audience: "link" })),
+    ).toBe(true);
+  });
 });

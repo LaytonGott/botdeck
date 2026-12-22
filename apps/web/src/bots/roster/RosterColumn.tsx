@@ -1,6 +1,6 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { SearchIcon } from "lucide-react";
+import { LayoutGridIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
@@ -12,6 +12,7 @@ import type { Bot } from "../botRoster";
 import type { MainBotState } from "../empty/useMainBot";
 import { NewBotButton } from "../newBot/NewBotButton";
 import { RoomsSection } from "../rooms/RoomsSection";
+import { useBotsScreenStore } from "../screen/botsScreenStore";
 import { BOTS_THEME } from "../screen/botsTheme";
 import { BotRoster } from "./BotRoster";
 import { ConnectAppsBar } from "./ConnectAppsButton";
@@ -120,6 +121,14 @@ export function RosterColumn(props: RosterColumnProps): React.ReactElement {
           onSelect={props.onSelect}
         />
         <RoomsSection selectedRoomId={props.selectedRoomId} onSelectRoom={props.onSelectRoom} />
+        <button
+          type="button"
+          className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => useBotsScreenStore.getState().openTemplateGallery()}
+        >
+          <LayoutGridIcon aria-hidden className="size-4 shrink-0" />
+          <T>Bot templates</T>
+        </button>
       </nav>
       <ConnectAppsBar />
     </>

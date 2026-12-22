@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { ModelSelection } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
@@ -28,6 +29,7 @@ import { withShownBotEffort } from "./botEffort";
 import { botModelChange } from "./botModelChange";
 import { botModelLabel, useBotModelLabels } from "./botModelName";
 import { parseRules, withRulesReplaced } from "./knowledge/agentsLists";
+import { takeRuleDraft, useRuleDrafts } from "./knowledge/ruleDrafts";
 import { agentsErrorText } from "./knowledge/RulesCard";
 import { useBotFolderFactory } from "./knowledge/useBotFolder";
 import { saveAgentsChange, useAgentsText } from "./knowledge/useBotKnowledge";
@@ -222,7 +224,15 @@ function EditorForm({
   onDone: () => void;
 }) {
   const gt = useGT();
-  const [values, setValues] = useState(initialValues);
+  const draftKey = scopedProjectKey(bot.ref);
+  const [draft] = useState(() =>
+    view === "rules" ? useRuleDrafts.getState().drafts[draftKey] : undefined,
+  );
+  const [values, setValues] = useState(() =>
+    draft?.trim()
+      ? { ...initialValues, rules: [initialValues.rules, draft].filter(Boolean).join("\n") }
+      : initialValues,
+  );
   const [avatar, setAvatar] = useState(initialAvatar);
   const botModel = useBotModel(bot);
   const settings = useEnvironmentSettings(bot.ref.environmentId);
@@ -267,7 +277,10 @@ function EditorForm({
       setSaving(false);
       const message = agentsErrorText(gt, result);
       if (message) setError(message);
-      else onDone();
+      else {
+        if (draft) takeRuleDraft(draftKey, draft);
+        onDone();
+      }
       return;
     }
     // Saving the Model editor pins the shown model, so the bot has exactly one. The effort is

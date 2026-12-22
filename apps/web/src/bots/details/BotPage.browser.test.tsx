@@ -16,6 +16,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { TemplateReply } from "../templates/TemplateCard";
+import { draftPath, requestId, readTemplate, root as templateRoot } from "../templates/template";
 import { fillTemplate } from "../botTemplate";
 import type { Bot } from "../botRoster";
 import type { BotRoutinesState } from "../routines/useBotRoutines";
@@ -26,10 +28,11 @@ import { withRuleAdded } from "./knowledge/agentsLists";
 import { skillMdPaths } from "./knowledge/botSkills";
 import { memoryFolderAt, resetMemoryFolders } from "./knowledge/memoryBotFolder";
 
-const SCREENSHOTS = "../../../../../.t3/screenshots/bot-fj71";
+const SCREENSHOTS = "../../../../../.t3/screenshots/bot-82j3/page";
 
 const state = vi.hoisted(() => ({
   version: 0,
+  start: vi.fn(async (_input: { input: { message: { text: string } } }) => ({ _tag: "Success" })),
   listeners: new Set<() => void>(),
   settings: null as unknown,
   routines: null as unknown,
@@ -145,7 +148,7 @@ vi.mock(import("~/hooks/useSettings"), async (original) => ({
   useEnvironmentSettings: (() => DEFAULT_UNIFIED_SETTINGS) as never,
 }));
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
+  useAtomCommand: (() => state.start) as never,
 }));
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -200,9 +203,21 @@ const ROUTINES: BotRoutinesState = {
       nextRunAt: null,
       schedule: { type: "fixed_time", timeOfDay: "08:00", weekdays: [1, 2, 3, 4, 5] },
       lastRunStatus: "succeeded",
+      lastRunError: null,
+      blockedByPolicy: null,
+    },
+    {
+      taskId: ScheduledTaskId.make("wrap-up"),
+      name: "Friday wrap-up",
+      enabled: true,
+      nextRunAt: null,
+      schedule: { type: "fixed_time", timeOfDay: "17:00", weekdays: [5] },
+      lastRunStatus: "failed",
+      lastRunError: "The chat was archived.",
+      blockedByPolicy: null,
     },
   ] as BotRoutinesState["routines"],
-  enabledCount: 1,
+  enabledCount: 2,
   timeZone: undefined,
   isPending: false,
   error: null,
@@ -258,6 +273,67 @@ function Stage({ bot }: { bot: Bot }) {
   );
 }
 
+it("creates a private copy from Share, reviews it in chat and switches to the published menu", async () => {
+  using ctx = setup();
+  const { bot } = ctx;
+  const folder = memoryFolderAt(bot.project.workspaceRoot);
+  await page.viewport(760, 680);
+  await using screen = await render(<Stage bot={bot} />);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Create a copy" }).click();
+  await expect.element(page.getByTestId("bot-details-header")).not.toBeInTheDocument();
+  const id = requestId(state.start.mock.calls.at(-1)![0].input.message.text)!;
+  folder.files.set(
+    draftPath(id),
+    JSON.stringify({
+      instructions: "Verify claims and cite the original source.",
+      memories: ["Prefer primary sources."],
+      skills: { "research/SKILL.md": "Check the publication date." },
+      routines: [{ name: "Daily brief", schedule: "Daily", prompt: "Summarize new research." }],
+      apps: ["Calendar"],
+    }),
+  );
+  await screen.rerender(
+    <div className="flex h-dvh flex-col items-center justify-center bg-background p-6">
+      <div className="w-full max-w-xl">
+        <div className="w-fit rounded-2xl bg-card px-4 py-3 text-sm ring-1 ring-border">
+          I made a copy and left out your private notes, accounts and chat history.
+        </div>
+        <TemplateReply bot={bot} id={id} />
+      </div>
+    </div>,
+  );
+  await expect.element(page.getByRole("button", { name: "Copy link" })).toBeDisabled();
+  await screenshotBothThemes("template-card");
+  await page.getByRole("button", { name: "View details" }).click();
+  await expect.element(page.getByText("Left out")).toBeVisible();
+  await screenshotBothThemes("template-details");
+  await page.getByRole("button", { name: "Instructions" }).click();
+  await expect.element(page.getByText(/Verify claims/)).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  const template = await readTemplate(folder);
+  folder.files.set(
+    templateRoot + "template.json",
+    JSON.stringify({
+      ...template,
+      published: {
+        gistId: "aa11bb22cc33dd44ee55",
+        url: "https://laytongott.github.io/botdeck/t/#aa11bb22cc33dd44ee55",
+        audience: "link",
+        version: 1,
+      },
+    }),
+  );
+  useBotsScreenStore.setState({ detailsOpen: true });
+  await screen.rerender(<Stage bot={bot} />);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  for (const name of ["View template details", "Update template", "Delete template"])
+    await expect.element(page.getByRole("menuitem", { name })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Create a copy" }))
+    .not.toBeInTheDocument();
+});
+
 async function screenshotBothThemes(name: string) {
   const root = document.documentElement;
   const wasDark = root.classList.contains("dark");
@@ -265,7 +341,9 @@ async function screenshotBothThemes(name: string) {
     for (const theme of ["light", "dark"]) {
       root.classList.toggle("dark", theme === "dark");
       await Promise.all(document.getAnimations().map((animation) => animation.finished));
-      await page.screenshot({ path: `${SCREENSHOTS}/${name}-${theme}.png` });
+      await page.screenshot({
+        path: `${name.startsWith("template-") ? "../../../../../.t3/screenshots/bot-hvf0" : SCREENSHOTS}/${name}-${theme}.png`,
+      });
     }
   } finally {
     root.classList.toggle("dark", wasDark);
@@ -299,7 +377,11 @@ describe("Bot page window", () => {
     expect(text("bot-row-runs-on")).toBe("Runs onThis computer");
     await expect.element(page.getByTestId("bot-devices-card")).not.toBeInTheDocument();
 
-    expect(rowTexts("bot-connectors-card")).toEqual(["Files on this computer", "GitHub", "Notion"]);
+    expect(rowTexts("bot-connectors-card")).toEqual([
+      "Files on this computerRuns on this computer",
+      "GitHubOnline app",
+      "NotionOnline app",
+    ]);
     const tiles = [
       ...document.querySelectorAll("[data-testid='bot-connectors-card'] [data-slot=logo-tile]"),
     ];
@@ -317,10 +399,26 @@ describe("Bot page window", () => {
       .element(page.getByRole("switch", { name: "Use Files on this computer" }))
       .not.toBeChecked();
 
-    expect(text("bot-routine-row")).toMatch(/^Morning source checkEvery weekday at 8:00/);
+    const routines = [...document.querySelectorAll("[data-testid='bot-routine-row']")];
+    expect(routines.map((row) => row.textContent?.replace(/\s/g, " "))).toEqual([
+      "Morning source checkWeekdays 8 AM",
+      "Friday wrap-upFri 5 PM",
+    ]);
     await expect.element(page.getByPlaceholder(/Describe a routine/)).not.toBeInTheDocument();
     await expect.element(page.getByTestId("bot-row-advanced")).toBeVisible();
+    // The avatar says it opens the picker: a pencil badge on it.
+    const avatar = page.getByRole("button", { name: "Change avatar" }).element();
+    expect(avatar.querySelector("[data-slot=avatar-edit-badge] svg")).not.toBeNull();
+    await userEvent.hover(page.getByRole("button", { name: "Change avatar" }));
+    expect(getComputedStyle(avatar).outlineStyle).toBe("solid");
     await screenshotBothThemes("settings");
+    await userEvent.unhover(page.getByRole("button", { name: "Change avatar" }));
+    page.getByTestId("bot-routines-card").element().scrollIntoView({ block: "center" });
+    await screenshotBothThemes("settings-routines");
+
+    await page.getByRole("button", { name: /^Friday wrap-up/ }).click();
+    await expect.element(page.getByText("Last run failed: The chat was archived.")).toBeVisible();
+    await screenshotBothThemes("routine-menu-failed");
   });
 
   it("lays out Knowledge as the mockup: skills, rules, references, instructions and memory", async () => {
@@ -332,7 +430,7 @@ describe("Bot page window", () => {
     await expect.element(page.getByTestId("bot-skill-grok-link")).toBeVisible();
     expect(rowTexts("bot-skills-card")).toEqual(["GitHub pull requests", "Grok link"]);
     await expect.element(page.getByTestId("bot-skill-bot-protocol")).not.toBeInTheDocument();
-    await expect.element(page.getByText("Plus 1 built-in skill every bot has.")).toBeVisible();
+    await expect.element(page.getByText("Plus 2 built-in skills every bot has.")).toBeVisible();
     const github = page.getByTestId("bot-skill-github-pull-requests").element();
     expect(github.querySelector("[data-brand]")?.getAttribute("data-brand")).toBe("github");
     const grok = page.getByTestId("bot-skill-grok-link").element();
@@ -360,6 +458,9 @@ describe("Bot page window", () => {
     await page.getByTestId("bot-skill-grok-link").click();
     await expect.element(page.getByRole("region", { name: "Grok link" })).toBeVisible();
     await expect.element(page.getByText(/How to message Grok Bot/)).toBeVisible();
+    // The name shows once, in the page's title; the card starts with what the skill does.
+    expect(text("bot-skill-detail")).toBe("How to message Grok Bot and how to answer it.");
+    await expect.element(page.getByRole("heading", { name: "Grok link" })).toBeVisible();
     await expect
       .element(page.getByRole("switch", { name: "Give new bots this skill" }))
       .toBeVisible();

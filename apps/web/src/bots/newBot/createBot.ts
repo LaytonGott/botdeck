@@ -36,7 +36,8 @@ function stagedFolder(files: Record<string, string>, workspaceRoot: string): Bot
       files[path] = contents;
       return true;
     },
-    listFolders: async () => null,
+    listEntries: async () => null,
+    isInFolder: async () => false,
   };
 }
 
@@ -87,6 +88,13 @@ export interface CreateBotOptions {
   readonly allowExistingManifest?: boolean;
   /** The face picked in New Bot, written into the first manifest. */
   readonly avatar?: BotAvatarSpec;
+  /**
+   * Changes the new bot's files before they are written, such as a template's documents. It runs
+   * after the bot's own skills are in place, so a skill it adds cannot take one of their names.
+   */
+  readonly customizeFiles?: (files: Record<string, string>, folder: BotFolder) => Promise<void>;
+  /** The first chat's opening message, in place of the usual introduction. */
+  readonly firstMessage?: string;
 }
 
 export type CreateBotStep = "check-folder" | "create-project" | "write-files" | "start-chat";
@@ -216,6 +224,7 @@ async function createOrResume(
         if (!isValidSkillName(skill.name)) continue;
         await copySkillPackage(staged, skill).catch(() => undefined);
       }
+      await options?.customizeFiles?.(files, staged);
       // Writing the manifest last keeps partial templates out of the roster.
       const entries = Object.entries(files).sort(
         ([a], [b]) => Number(a === BOT_MANIFEST_PATH) - Number(b === BOT_MANIFEST_PATH),
@@ -228,7 +237,7 @@ async function createOrResume(
     step = "start-chat";
     const { threadId } = await deps.startChat({
       ...project.ref,
-      text: firstMessage(deps.owner ?? ""),
+      text: options?.firstMessage ?? firstMessage(deps.owner ?? ""),
       runtimeMode: "full-access",
       title: botChatTitle(handle),
       modelSelection,

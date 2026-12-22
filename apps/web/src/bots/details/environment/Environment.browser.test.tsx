@@ -239,7 +239,7 @@ async function screenshots(name: string) {
 }
 
 describe("Environment card", () => {
-  it("shows a writer bot's rules, data and scripts, and always Skills & modes", async () => {
+  it("shows a writer bot's rules, data and scripts, and always Skill and mode files", async () => {
     using _mocks = freshMocks(WRITER_FILES);
     await using screen = await show(WRITER);
 
@@ -262,7 +262,7 @@ describe("Environment card", () => {
     await screenshots("settings");
 
     await screen.getByTestId("bot-env-row-rules").click();
-    await expect.element(screen.getByRole("heading", { name: "Rules & data" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Rules and data" })).toBeVisible();
     const listed = [...screen.container.querySelectorAll("[data-testid^='bot-env-file-']")].map(
       (row) => row.getAttribute("data-testid")!.replace("bot-env-file-", ""),
     );
@@ -369,7 +369,7 @@ describe("Environment card", () => {
     await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
   });
 
-  it("shows only Skills & modes for a plain bot, so a skill can be added", async () => {
+  it("shows only Skill and mode files for a plain bot, so a skill can be added", async () => {
     using _mocks = freshMocks(PLAIN_FILES);
     await using screen = await show(makeBot({ handle: "main", name: "Main" }));
     await expect.element(screen.getByTestId("bot-environment-card")).toBeVisible();
@@ -407,7 +407,7 @@ describe("Environment card", () => {
     await expect.element(screen.getByTestId("bot-env-dev-runs")).toBeVisible();
   });
 
-  it("adds a skill from the Skills & modes page", async () => {
+  it("adds a skill from the Skill and mode files page", async () => {
     using _mocks = freshMocks({
       ...PLAIN_FILES,
       "skills/research.md": "# Research\n",
@@ -435,7 +435,23 @@ describe("Environment card", () => {
         contents: "# Find Sources\n\nList three links.\n",
       },
     ]);
-    await expect.element(screen.getByRole("heading", { name: "Skills & modes" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Skill and mode files" }))
+      .toBeVisible();
+  });
+
+  it("shows the whole Skill and mode files title beside New and GitHub in the 320px panel", async () => {
+    using _mocks = freshMocks({ ...PLAIN_FILES, "skills/research.md": "# Research\n" });
+    await using screen = await show(makeBot({ handle: "scout", name: "Scout" }));
+    await screen.getByTestId("bot-env-row-skills").click();
+    const heading = screen.getByRole("heading", { name: "Skill and mode files" });
+    await expect.element(heading).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "New" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Add from GitHub" })).toBeVisible();
+    const title = heading.element();
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+    expect(title.scrollHeight).toBeLessThanOrEqual(title.clientHeight);
+    await screenshots("skills-title");
   });
 
   it("refuses a new skill whose file exists even when the listing missed it", async () => {

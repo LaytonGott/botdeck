@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { newMessageId, newProjectId, newThreadId } from "~/lib/utils";
-import { waitForProject } from "~/state/entities";
+import { readProject, waitForProject } from "~/state/entities";
 import { filesystemEnvironment } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { threadEnvironment } from "~/state/threads";
@@ -42,7 +42,8 @@ export function useCreateBotDeps(): () => CreateBotDeps {
     return {
       owner: readOwnerName(),
       async pathExists(environmentId, path) {
-        // If waitForProject timed out, this attempt already owns the folder.
+        // If waitForProject timed out or the reply was lost, this attempt already owns the folder.
+        registered ||= readProject({ environmentId, projectId }) !== null;
         if (registered) return false;
         return (
           unwrap(await getMetadata({ environmentId, input: { paths: [path] } })).entries[0] !== null

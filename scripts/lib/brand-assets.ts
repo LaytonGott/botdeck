@@ -7,13 +7,13 @@ export const BRAND_ASSET_PATHS = {
   productionIosIconPng: "assets/prod/black-ios-1024.png",
   productionMacIconPng: "assets/prod/black-macos-1024.png",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
-  productionWindowsIconIco: "assets/prod/t3-black-windows.ico",
-  productionWebFaviconIco: "assets/prod/t3-black-web-favicon.ico",
-  productionWebFavicon16Png: "assets/prod/t3-black-web-favicon-16x16.png",
-  productionWebFavicon32Png: "assets/prod/t3-black-web-favicon-32x32.png",
-  productionWebAppleTouchIconPng: "assets/prod/t3-black-web-apple-touch-180.png",
-  productionWebIcon192Png: "assets/prod/t3-black-web-icon-192x192.png",
-  productionWebIcon512Png: "assets/prod/t3-black-web-icon-512x512.png",
+  productionWindowsIconIco: "assets/prod/botdeck-violet-windows.ico",
+  productionWebFaviconIco: "assets/prod/botdeck-violet-web-favicon.ico",
+  productionWebFavicon16Png: "assets/prod/botdeck-violet-web-favicon-16x16.png",
+  productionWebFavicon32Png: "assets/prod/botdeck-violet-web-favicon-32x32.png",
+  productionWebAppleTouchIconPng: "assets/prod/botdeck-violet-web-apple-touch-180.png",
+  productionWebIcon192Png: "assets/prod/botdeck-violet-web-icon-192x192.png",
+  productionWebIcon512Png: "assets/prod/botdeck-violet-web-icon-512x512.png",
 
   nightlyIconComposerProject: "assets/nightly/app-icon.icon",
   nightlyIosIconPng: "assets/nightly/nightly-ios-1024.png",
@@ -61,38 +61,20 @@ const WEB_ICON_TARGET_FILENAMES = {
   icon512Png: "icon-512x512.png",
 } as const;
 
-const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
-  development: {
-    faviconIco: BRAND_ASSET_PATHS.developmentWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.developmentWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.developmentWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.developmentWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.developmentWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.developmentWebIcon512Png,
-  },
-  nightly: {
-    faviconIco: BRAND_ASSET_PATHS.nightlyWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.nightlyWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.nightlyWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.nightlyWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.nightlyWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.nightlyWebIcon512Png,
-  },
-  production: {
-    faviconIco: BRAND_ASSET_PATHS.productionWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.productionWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.productionWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.productionWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.productionWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.productionWebIcon512Png,
-  },
-} as const satisfies Record<WebAssetBrand, Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>>;
+const WEB_ICON_SOURCE_PATHS = {
+  faviconIco: BRAND_ASSET_PATHS.productionWebFaviconIco,
+  favicon16Png: BRAND_ASSET_PATHS.productionWebFavicon16Png,
+  favicon32Png: BRAND_ASSET_PATHS.productionWebFavicon32Png,
+  appleTouchIconPng: BRAND_ASSET_PATHS.productionWebAppleTouchIconPng,
+  icon192Png: BRAND_ASSET_PATHS.productionWebIcon192Png,
+  icon512Png: BRAND_ASSET_PATHS.productionWebIcon512Png,
+} as const satisfies Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>;
 
 export function resolveWebIconOverrides(
-  brand: WebAssetBrand,
+  _brand: WebAssetBrand,
   targetDirectory: string,
 ): ReadonlyArray<IconOverride> {
-  const sourcePaths = WEB_ICON_SOURCE_PATHS_BY_BRAND[brand];
+  const sourcePaths = WEB_ICON_SOURCE_PATHS;
   return [
     {
       sourceRelativePath: sourcePaths.faviconIco,

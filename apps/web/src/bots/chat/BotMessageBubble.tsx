@@ -5,13 +5,14 @@ import { xAccount } from "./xDraft/xWriterConfig";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { MessagesSquareIcon, RepeatIcon } from "lucide-react";
+import { ChevronRightIcon, MessagesSquareIcon, RepeatIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { MessageCopyButton } from "~/components/chat/MessageCopyButton";
 import { AttachmentImage } from "~/components/media/AttachmentImage";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -53,6 +54,31 @@ import {
 
 const WIDE_BUBBLE = "w-full max-w-full min-w-0 overflow-x-auto";
 const SHORT_CELL_LENGTH = 16;
+const DRAFT_OPEN = /^\s*(`{3,}|~{3,})[ \t]*x-draft(?:\s|$)/;
+const DRAFT_HEADER = /(?:^|\n)[ \t]*DRAFT for @\w+ \([\w-]+\), run [\w-]+\/[\w-]+\s*$/;
+
+function ArchivedDraft({ text }: { text: string }) {
+  const gt = useGT();
+  return (
+    <Collapsible render={<div className={cn(BOTS_THEME.chatCard, "min-w-0 max-w-[85%]")} />}>
+      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+        <span className="shrink-0">{gt`X draft`}</span>
+        <span className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground group-aria-expanded:hidden">
+          {text.trim().split("\n", 1)[0]}
+        </span>
+        <ChevronRightIcon
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground group-aria-expanded:rotate-90"
+        />
+      </CollapsibleTrigger>
+      <CollapsiblePanel animate={false}>
+        <pre className="mx-2 mb-2 rounded-xl bg-muted px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word">
+          {text}
+        </pre>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
 
 /**
  * Tags short table cells ("Drive time", "4.4 (1,980)") so they keep one line in a narrow chat while
@@ -206,7 +232,7 @@ export function BotMessageBubble({
   bot: Bot;
   chatRef: ScopedThreadRef;
   cwd: string;
-}): React.ReactElement {
+}): React.ReactElement | null {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
@@ -224,7 +250,7 @@ export function BotMessageBubble({
   const writer = openPost !== null || scope !== null;
   const prompt = item.kind === "post-prompt";
   const content = scope && !isBot && !prompt ? postMessage(item.text) : item.text;
-  const cardMessage = !writer || isBot || prompt ? null : parseXDraftCardMessage(content);
+  const cardMessage = isBot || prompt ? null : parseXDraftCardMessage(content);
   const rounds = new Set<string>();
   let postReply = false;
 
@@ -233,14 +259,19 @@ export function BotMessageBubble({
     const definitions = blocks.length > 1 ? messageDefinitions(item.text) : "";
     let afterDraftCard = false;
     for (const [index, block] of blocks.entries()) {
+      const next = blocks[index + 1];
+      const markdown =
+        !writer && block.kind === "text" && next?.kind === "code" && DRAFT_OPEN.test(next.markdown)
+          ? block.markdown.replace(DRAFT_HEADER, "").trimEnd()
+          : block.markdown;
+      if (!markdown) continue;
       if (definitions !== "" && block.kind === "text" && rendersNothing(block.markdown)) continue;
       // Do not resurface obsolete diagnostics from archived chats.
       if (afterDraftCard && block.kind === "text" && isFactGateEcho(block.markdown)) continue;
       afterDraftCard = false;
       const update =
-        writer && block.kind === "text" && !item.streaming
-          ? parseXDraftUpdate(block.markdown)
-          : null;
+        block.kind === "text" && !item.streaming ? parseXDraftUpdate(block.markdown) : null;
+      if (update && !writer) continue;
       if (
         update &&
         scope &&
@@ -265,6 +296,18 @@ export function BotMessageBubble({
         continue;
       }
       // The X writer's ```x-draft fence is a post; every other code block stays a code block.
+      const marker = !writer && block.kind === "code" && DRAFT_OPEN.exec(markdown)?.[1];
+      if (marker) {
+        const lines = markdown.split(/\r?\n/).slice(1);
+        const last = lines.at(-1)?.trim();
+        if (last?.startsWith(marker) && [...last].every((char) => char === marker[0])) lines.pop();
+        rows.push({
+          key: `draft-${index}`,
+          node: <ArchivedDraft text={lines.join("\n")} />,
+        });
+        afterDraftCard = true;
+        continue;
+      }
       const xDraft = writer && block.kind === "code" ? parseXDraft(block.markdown) : null;
       if (xDraft) {
         const post =
@@ -314,7 +357,7 @@ export function BotMessageBubble({
           >
             <ChatMarkdown
               className={`text-(length:--bots-text-body,0.9375rem) leading-6`}
-              text={block.kind === "code" ? block.markdown : definitions + block.markdown}
+              text={block.kind === "code" ? markdown : definitions + markdown}
               cwd={cwd}
               environmentId={chatRef.environmentId}
               threadRef={chatRef}
@@ -326,7 +369,7 @@ export function BotMessageBubble({
       });
     }
   } else if (cardMessage) {
-    rows.push({ key: "text", node: <XDraftMessageChip message={cardMessage} /> });
+    if (writer) rows.push({ key: "text", node: <XDraftMessageChip message={cardMessage} /> });
   } else if (item.text.trim() !== "") {
     rows.push({
       key: "text",
@@ -398,6 +441,7 @@ export function BotMessageBubble({
     });
   }
 
+  if (!rows.length) return null;
   return (
     <div data-bot-message={item.role} className="group/bubble flex w-full min-w-0 flex-col gap-2">
       {isBot ? null : <SourceChip source={item.source} />}

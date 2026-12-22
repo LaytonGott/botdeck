@@ -141,6 +141,17 @@ describe("x-draft paths and messages", () => {
     expect(parseXDraftCardMessage(`Save final for run ../etc`)).toBeNull();
   });
 
+  it("accepts account keys through 40 characters in updates and card commands", () => {
+    const run = "a".repeat(40) + "/batch-a1";
+    expect(parseXDraftUpdate(`Updated ${run} to revision 2.`)).toEqual({ run, rev: 2 });
+    expect(parseXDraftCardMessage(`Save run ${run} as an exemplar`)).toEqual({
+      kind: "exemplar",
+      run,
+    });
+    expect(parseXDraftUpdate(`Updated a${run} to revision 2.`)).toBeNull();
+    expect(parseXDraftCardMessage(`Save run a${run} as an exemplar`)).toBeNull();
+  });
+
   it("reads updates and hides legacy diagnostics", () => {
     expect(parseXDraftUpdate(`Updated ${RUN} to revision 4.`)).toEqual({ run: RUN, rev: 4 });
     expect(parseXDraftUpdate(`Updated ${RUN} to revision 2. Looks good!`)).toBeNull();

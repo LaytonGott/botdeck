@@ -4,11 +4,14 @@
  * so every step is tested without a server.
  */
 
-import { isValidSkillName } from "../skills/skillChecks";
+import type { ProjectEntry } from "@t3tools/contracts";
+import { baseName } from "../environment/botEnvironment";
+import { skillFilePaths } from "../skills/skillInstall";
+import { type SkillInstallFile, isSafeSkillPath, isValidSkillName } from "../skills/skillChecks";
 import type { FileReadResult } from "../skills/githubSkillSource";
 
 /** The bot's own protocol skill comes with every bot and stays. */
-export const PROTECTED_SKILLS: ReadonlySet<string> = new Set(["bot-protocol"]);
+export const PROTECTED_SKILLS: ReadonlySet<string> = new Set(["bot-protocol", "make-template"]);
 
 const SKILL_ROOTS = [".agents/skills", ".claude/skills"] as const;
 
@@ -19,11 +22,13 @@ export interface BotFolder {
   readonly read: (relativePath: string) => Promise<FileReadResult>;
   /** False when the write failed. */
   readonly write: (relativePath: string, contents: string) => Promise<boolean>;
+  /** Immediate children with paths relative to the bot root, or null for an incomplete listing. */
+  readonly listEntries: (relativePath: string) => Promise<readonly ProjectEntry[] | null>;
   /**
-   * The names of the folders directly inside `relativePath`; null when it could not be listed,
-   * which is also how a missing folder answers.
+   * Whether `path` below `folder` is a file that, links followed, is still inside `folder`; false
+   * when that can't be told.
    */
-  readonly listFolders: (relativePath: string) => Promise<readonly string[] | null>;
+  readonly isInFolder: (folder: string, path: string) => Promise<boolean>;
 }
 
 export interface BotSkill {
@@ -32,6 +37,8 @@ export interface BotSkill {
   readonly description: string;
   /** The whole SKILL.md, as copied into another bot. */
   readonly text: string;
+  /** Only one copy has its SKILL.md: an add that stopped part way, which adding again finishes. */
+  readonly partial?: boolean;
 }
 
 export type SkillChangeError =
@@ -44,11 +51,18 @@ export type SkillChangeError =
   | "bad-record"
   | "bad-settings";
 
-/** "needs-review": copying would leave out `files`, which only a fresh GitHub review can add. */
+export type UncopyableFiles = {
+  readonly ok: false;
+  readonly error: "unsupported-files";
+  readonly files: readonly string[];
+};
 export type SkillChangeResult =
+  | UncopyableFiles
   | { readonly ok: true }
   | { readonly ok: false; readonly error: SkillChangeError }
-  | { readonly ok: false; readonly error: "needs-review"; readonly files: readonly string[] };
+  | { readonly ok: false; readonly error: "needs-review"; readonly files: readonly string[] }
+  /** Files it would have written resolve elsewhere, by path in the bot's folder. */
+  | { readonly ok: false; readonly error: "linked"; readonly files: readonly string[] };
 
 export function skillMdPaths(name: string): string[] {
   return SKILL_ROOTS.map((root) => `${root}/${name}/SKILL.md`);
@@ -159,18 +173,18 @@ export async function readText(
   return read.exists ? read.text : null;
 }
 
-/** The skill's text from its first copy that has any; null when both are missing or emptied. */
-export async function readSkill(
+/**
+ * The skill's text from its first copy that has any, and whether the other copy lacks one; null
+ * when both are missing or emptied.
+ */
+async function readSkill(
   folder: BotFolder,
   name: string,
-): Promise<string | null | undefined> {
-  let failed = false;
-  for (const path of skillMdPaths(name)) {
-    const text = await readText(folder, path);
-    if (text === undefined) failed = true;
-    else if (text !== null && text.trim() !== "") return text;
-  }
-  return failed ? undefined : null;
+): Promise<{ text: string; partial: boolean } | null | undefined> {
+  const texts = await Promise.all(skillMdPaths(name).map((path) => readText(folder, path)));
+  const live = texts.filter((text): text is string => !!text && text.trim() !== "");
+  if (live.length === 0) return texts.includes(undefined) ? undefined : null;
+  return { text: live[0]!, partial: live.length === 1 && !texts.includes(undefined) };
 }
 
 /**
@@ -179,14 +193,29 @@ export async function readSkill(
  * neither skills folder could be listed: an older bot may lack one of them, but not both.
  */
 export async function listBotSkills(folder: BotFolder): Promise<BotSkill[] | null> {
-  const listed = await Promise.all(SKILL_ROOTS.map((root) => folder.listFolders(root)));
+  const listed = await Promise.all(SKILL_ROOTS.map((root) => folder.listEntries(root)));
   if (listed.every((names) => names === null)) return null;
-  const names = [...new Set(listed.flatMap((entries) => entries ?? []))].filter(isValidSkillName);
+  const names = [
+    ...new Set(
+      listed.flatMap(
+        (entries) =>
+          entries
+            ?.filter((entry) => entry.kind === "directory")
+            .map((entry) => baseName(entry.path)) ?? [],
+      ),
+    ),
+  ].filter(isValidSkillName);
   const skills = await Promise.all(
     names.map(async (name): Promise<BotSkill | null | undefined> => {
-      const text = await readSkill(folder, name);
-      if (text === null || text === undefined) return text;
-      return { name, description: skillFrontmatter(text).description, text };
+      const read = await readSkill(folder, name);
+      if (read === null || read === undefined) return read;
+      const { text, partial } = read;
+      return {
+        name,
+        description: skillFrontmatter(text).description,
+        text,
+        ...(partial ? { partial } : {}),
+      };
     }),
   );
   if (skills.includes(undefined)) return null;
@@ -204,19 +233,58 @@ export const failed = (error: SkillChangeError): SkillChangeResult => ({
   error,
 });
 
+/**
+ * The files an add still has to write, companions first. A SKILL.md already there that matches
+ * exactly is an add that stopped part way: then every file must be missing or the same on both
+ * sides, and only missing ones are written. With no SKILL.md yet, a removed skill's leftovers go.
+ */
+async function pendingSkillWrites(
+  folder: BotFolder,
+  name: string,
+  text: string,
+  companions: readonly SkillInstallFile[],
+): Promise<{ path: string; text: string }[] | "taken" | "read-failed"> {
+  const manifests: { path: string; text: string }[] = [];
+  let resuming = false;
+  for (const path of skillMdPaths(name)) {
+    const existing = await readText(folder, path);
+    if (existing === undefined) return "read-failed";
+    // An emptied SKILL.md is a removed skill, so it counts as missing.
+    if (existing === null || existing.trim() === "") manifests.push({ path, text });
+    else if (existing !== text) return "taken";
+    else resuming = true;
+  }
+  if (manifests.length === 0) return "taken";
+  const files: { path: string; text: string }[] = [];
+  for (const file of companions) {
+    for (const path of skillFilePaths(name, file.path)) {
+      if (!resuming) {
+        files.push({ path, text: file.text });
+        continue;
+      }
+      const existing = await readText(folder, path);
+      if (existing === undefined) return "read-failed";
+      if (existing === null) files.push({ path, text: file.text });
+      else if (existing !== file.text) return "taken";
+    }
+  }
+  return [...files, ...manifests];
+}
+
 /** Writes a skill's text to both copies, unless a skill with that name is already there. */
 export function addBotSkill(
   folder: BotFolder,
   name: string,
   text: string,
+  companions: readonly SkillInstallFile[] = [],
 ): Promise<SkillChangeResult> {
   return inFolderQueue(folder.queueKey, async () => {
     if (!isValidSkillName(name)) return failed("bad-name");
-    const existing = await readSkill(folder, name);
-    if (existing === undefined) return failed("read-failed");
-    if (existing !== null) return failed("taken");
-    for (const path of skillMdPaths(name)) {
-      if (!(await folder.write(path, text))) return failed("write-failed");
+    if (companions.some((file) => !isSafeSkillPath(file.path))) return failed("unverified");
+    const writes = await pendingSkillWrites(folder, name, text, companions);
+    if (typeof writes === "string") return failed(writes);
+    for (const write of writes) {
+      if (!(await folder.write(write.path, write.text))) return failed("write-failed");
     }
     return { ok: true };
   });

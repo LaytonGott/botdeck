@@ -515,6 +515,7 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
+  botsShareTemplate: "bots.shareTemplate",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1760,6 +1761,66 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+export const BotTemplateGistId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{20,64}$/));
+export const BotTemplateAudience = Schema.Literals(["link", "gallery"]);
+export const BotTemplateId = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/),
+);
+export type BotTemplateAudience = typeof BotTemplateAudience.Type;
+/** Gist file names are flat: a template path's folders are joined with `~`. */
+export const BotTemplateGistFiles = Schema.Record(
+  Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^[A-Za-z0-9._~-]+$/)),
+  Schema.String.check(Schema.isMaxLength(262_144)),
+);
+export const BotTemplateShareInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("status") }),
+  Schema.Struct({
+    action: Schema.Literal("publish"),
+    audience: BotTemplateAudience,
+    name: Schema.String.check(Schema.isMaxLength(200)),
+    description: Schema.String.check(Schema.isMaxLength(1_000)),
+    category: Schema.String.check(Schema.isMaxLength(60)),
+    files: BotTemplateGistFiles,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("update"),
+    gistId: BotTemplateGistId,
+    templateId: BotTemplateId,
+    name: Schema.String.check(Schema.isMaxLength(200)),
+    description: Schema.String.check(Schema.isMaxLength(1_000)),
+    files: BotTemplateGistFiles,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("delete"),
+    gistId: BotTemplateGistId,
+    templateId: BotTemplateId,
+    audience: BotTemplateAudience,
+  }),
+]);
+export type BotTemplateShareInput = typeof BotTemplateShareInput.Type;
+export const BotTemplateShareResult = Schema.Struct({
+  login: Schema.String,
+  gistId: Schema.optional(Schema.String),
+});
+export type BotTemplateShareResult = typeof BotTemplateShareResult.Type;
+export class BotTemplateShareError extends Schema.TaggedError<BotTemplateShareError>()(
+  "BotTemplateShareError",
+  {
+    reason: Schema.Literals(["gh-missing", "signed-out", "failed"]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+const WsBotsShareTemplateRpc = Rpc.make(WS_METHODS.botsShareTemplate, {
+  payload: BotTemplateShareInput,
+  success: BotTemplateShareResult,
+  error: Schema.Union([BotTemplateShareError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -2773,6 +2834,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
+  WsBotsShareTemplateRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

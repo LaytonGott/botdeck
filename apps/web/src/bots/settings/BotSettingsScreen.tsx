@@ -1,4 +1,8 @@
-import { scrollToSettingsTarget } from "~/components/settings/settingsLayout";
+import { AppIconSetting } from "./AppIconSetting";
+import {
+  scrollToSettingsTarget,
+  SettingsHeaderActionSlot,
+} from "~/components/settings/settingsLayout";
 import { revealSettingsSearchTarget } from "~/components/settings/settingsSearch";
 import { SettingsGroup } from "~/components/settings/SettingsGroup";
 import { SettingsSectionHeading } from "~/components/settings/SettingsSectionHeading";
@@ -79,6 +83,8 @@ export function BotSettingsScreen({
   const navigate = useNavigate();
   const content = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
+  // A page's header action (New routine, Refresh) sits at the end of its heading's row.
+  const [headerActionSlot, setHeaderActionSlot] = useState<HTMLElement | null>(null);
   const items = useAvailableSettingsSearchItems();
   const secrets = useHasSecretProvidersEnvironment();
   const advancedPage = advancedPages.find((path) => path === pathname);
@@ -210,8 +216,7 @@ export function BotSettingsScreen({
           className={cn(
             BOTS_THEME.settingsContent,
             "flex min-h-0 min-w-0 flex-1 flex-col outline-none",
-            "[&_[data-settings-page-scroll]>*]:max-w-182 [&>h2]:max-w-182",
-            parent && "[&>h2]:pt-0",
+            "[&_[data-settings-page-scroll]>*]:max-w-182",
           )}
         >
           {parent ? (
@@ -226,7 +231,20 @@ export function BotSettingsScreen({
               </Link>
             </div>
           ) : null}
-          <SettingsSectionHeading section={heading} />
+          <div
+            className={cn(
+              "mx-auto grid w-full max-w-182 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-6 [&>h2]:m-0 [&>h2]:max-w-none [&>h2]:p-0 [&>h2]:wrap-break-word",
+              parent ? "pt-0" : "pt-7",
+            )}
+          >
+            <SettingsSectionHeading section={heading} />
+            <div
+              ref={setHeaderActionSlot}
+              data-settings-header-action
+              className="flex shrink-0 items-center empty:hidden"
+            />
+          </div>
+          {pathname === "/settings/appearance" ? <AppIconSetting /> : null}
           {pathname === ADVANCED ? (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <WorkspacePageContainer className="max-w-182">
@@ -255,7 +273,7 @@ export function BotSettingsScreen({
               </WorkspacePageContainer>
             </div>
           ) : (
-            children
+            <SettingsHeaderActionSlot value={headerActionSlot}>{children}</SettingsHeaderActionSlot>
           )}
         </section>
       </div>

@@ -96,16 +96,6 @@ vi.mock(import("../chat/useBotPendingRequests"), () => ({
 vi.mock(import("../details/botUsageSummary"), () => ({
   botUsageSummary: (() => fixtures.usage) as never,
 }));
-// What the Knowledge tab reads from the bot's folder.
-vi.mock(import("../details/useBotInstructions"), () => ({
-  useBotInstructions: () => ({
-    rules: [
-      "Keep mornings before 9 free for focus work.",
-      "Ask before moving anything that involves other people.",
-    ],
-    error: null,
-  }),
-}));
 vi.mock(import("../newBot/useBotMemory"), () => ({
   useBotMemory: () => ({
     text: "# Memory\n\n- Spin class is Tuesday and Thursday at 6:00\n- Prefers supplier calls after lunch\n",

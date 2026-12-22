@@ -17,7 +17,22 @@ Install [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](h
 
 ## Updates
 
-Release builds check [GitHub Releases](https://github.com/LaytonGott/botdeck/releases) for updates. Choose **Download update**, then **Restart** when the update is ready. On Windows the installer runs automatically. On Mac, BotDeck checks the ZIP against the release's SHA-512 checksum and replaces the app where you installed it. If the folder is read-only, Download opens the release page so you can install the new DMG yourself.
+Release builds check [GitHub Releases](https://github.com/LaytonGott/botdeck/releases) for updates. Choose **Download update**, then **Restart** when the update is ready. Before installing, BotDeck checks the download against a signature made with the BotDeck update key, which never leaves Layton's machine. If the signature is missing or wrong, BotDeck installs nothing and says "Update couldn't be verified" with a link to the Releases page. On Windows the installer then runs automatically, and BotDeck keeps the checked installer locked until it finishes. On Mac, BotDeck replaces the app where you installed it, but only when that folder belongs to you and nobody else can change it, such as `~/Applications` (Developer ID builds hand the checked ZIP to Squirrel instead). If that folder changes while BotDeck is closing, BotDeck installs nothing and does not reopen; get the update from the Releases page instead. If this build has no update key, the Mac app sits in a shared or read-only folder such as `/Applications`, or the platform is unsupported (including Linux), **Download update** opens the Releases page. Remote requests return the Releases link without opening a browser on the host.
+
+## Releasing
+
+1. Push a `v` tag on `bot-mode` (for example `v1.2.0`). The BotDeck release workflow builds Windows and Mac and creates a **draft** release. Drafts are invisible to the updater.
+2. Download the draft's Windows `.exe` and Mac `-mac.zip` files into a folder on your own machine (`gh release download v1.2.0 --repo LaytonGott/botdeck --pattern '*.exe' --pattern '*-mac.zip'`) and check them against the trusted build artifacts. Then sign those same local files. Keep the Ed25519 private key off GitHub and outside this repository.
+
+   ```sh
+   node scripts/sign-botdeck-release.ts v1.2.0 --key-file /path/to/botdeck-update-key.pem BotDeck-Setup-1.2.0-x64.exe BotDeck-1.2.0-arm64-mac.zip BotDeck-1.2.0-x64-mac.zip
+   ```
+
+   `--key-env NAME` reads the key from an environment variable instead. The script downloads nothing: it signs only the files you pass, so a draft changed after you checked it never gets a valid signature. It refuses, and signs nothing, if a file is missing, isn't one of the draft's update files, differs in size from the draft's copy, or if any of the draft's update files is left out. It checks each signature and uploads `<file>.sig` next to the file. It prints the public key it signed with, which must match `apps/desktop/src/updates/updateSigningKey.ts` in the build users run.
+
+3. Confirm each installer and Mac ZIP has a matching signature, then publish with `gh release edit v1.2.0 --repo LaytonGott/botdeck --draft=false`.
+
+Before tagging the first signed build, create a private folder outside the repository and change into it. From there, run `openssl genpkey -algorithm ed25519 -out botdeck-update-key.pem`, then `openssl pkey -in botdeck-update-key.pem -pubout` prints the public key to put in `updateSigningKey.ts`. Until that file holds a key, the app never installs updates itself.
 
 ## Build from source
 

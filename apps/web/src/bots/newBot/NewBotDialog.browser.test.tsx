@@ -279,6 +279,7 @@ describe("NewBotButton", () => {
     await expect.element(items.first()).toBeVisible();
     expect(items.elements().map((item) => item.textContent)).toEqual([
       "New bot",
+      "From template",
       "New roomYou need at least two bots",
     ]);
     await page.getByRole("menuitem", { name: "New bot" }).click();
@@ -286,6 +287,16 @@ describe("NewBotButton", () => {
     expect(useBotsScreenStore.getState().newBot).toEqual({ open: true, preset: null });
     await expect.element(dialog()).toBeVisible();
     await expect.element(nameInput()).toHaveValue("");
+  });
+
+  it("opens the Bot templates gallery from From template", async () => {
+    resetFakes();
+    useBotsScreenStore.setState({ templateGalleryOpen: false });
+    await using _screen = await renderScreen();
+    await plusButton().click();
+    await page.getByRole("menuitem", { name: "From template" }).click();
+    expect(useBotsScreenStore.getState().templateGalleryOpen).toBe(true);
+    useBotsScreenStore.setState({ templateGalleryOpen: false });
   });
 
   it("keeps New room disabled with the reason while there are fewer than two bots", async () => {

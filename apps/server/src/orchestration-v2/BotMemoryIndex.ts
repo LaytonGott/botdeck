@@ -144,7 +144,12 @@ export function memorySearch(words: readonly string[]) {
   ]);
   const axes = new Set([...roots].flatMap((root) => dimensions.get(root) ?? []));
   const vocabulary = [...new Set([...aliases, ...axes].flatMap((group) => [...group]))];
-  const expanded = vocabulary.filter((word) => !words.includes(word)).slice(0, 32);
+  const shortGroups = [...aliases, ...axes]
+    .map((group) => [...new Set(group)].filter((word) => word.length < 5 && !words.includes(word)))
+    .filter((group) => group.length > 0);
+  const expanded = vocabulary
+    .filter((word) => word.length >= 5 && !words.includes(word))
+    .slice(0, 32);
 
   // Tokenize only potential matches. The groups and query words contain
   // letters, digits and underscores only, never regular expression syntax.
@@ -182,5 +187,5 @@ export function memorySearch(words: readonly string[]) {
     const cosine = overlap / Math.sqrt(Math.max(1, axes.size * vector.size));
     return 3 * related + 2 * cosine;
   }
-  return { expanded, similarity, tokensFor };
+  return { expanded, shortGroups, similarity, tokensFor };
 }

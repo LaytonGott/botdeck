@@ -9,6 +9,7 @@ import { render } from "../../../test/render";
 import type { Bot } from "../botRoster";
 import type { MainBotState } from "../empty/useMainBot";
 import { BOTS_PATH } from "../entry/botsCommand";
+import { useBotsScreenStore } from "../screen/botsScreenStore";
 import { BOTS_THEME } from "../screen/botsTheme";
 import type { StoredRoom } from "../rooms/roomTypes";
 import type { RoomsApi } from "../rooms/useRooms";
@@ -130,6 +131,14 @@ function overflowingElements(root: Element): string[] {
 }
 
 describe("RosterColumn", () => {
+  it("opens the Bot templates gallery from the sidebar", async () => {
+    useBotsScreenStore.setState({ templateGalleryOpen: false });
+    await using _screen = await renderColumn();
+    await page.getByRole("button", { name: "Bot templates" }).click();
+    expect(useBotsScreenStore.getState().templateGalleryOpen).toBe(true);
+    useBotsScreenStore.setState({ templateGalleryOpen: false });
+  });
+
   it("lists bots only until the first room, then shows the Rooms section", async () => {
     roomsState.bots = SIX_BOTS;
     roomsState.rooms = [];
@@ -215,15 +224,15 @@ describe("RosterColumn", () => {
     await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/settings"));
   });
 
-  it("opens the Link apps popover with the coming-soon note", async () => {
+  it("opens Link apps on the same steps as the Connectors card", async () => {
     await using screen = await renderColumn();
     const column = screen.getByRole("complementary", { name: "Bots" });
     await screen.getByRole("button", { name: "Link apps" }).click();
     const popover = page.getByRole("dialog", { name: "Link apps" });
     await expect.element(popover).toBeVisible();
-    await expect
-      .element(popover.getByText("Connecting your email, calendar and chat apps is coming soon."))
-      .toBeVisible();
+    await expect.element(popover.getByTestId("connect-apps-hint")).toBeVisible();
+    await expect.element(popover.getByText("Open a chat with any bot.")).toBeVisible();
+    expect(popover.getByText(/coming soon/).query()).toBeNull();
     await screenshotBothThemes(column.element(), "popover-1280");
   });
 

@@ -12,7 +12,6 @@ import { T, useGT, useMessages } from "gt-react";
 import { PauseIcon, PencilIcon, PlayIcon, RotateCwIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -21,7 +20,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -32,10 +31,11 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import type { Bot } from "../botRoster";
 import { PageEmpty, PageLabelAction, PageSection } from "../details/BotPageParts";
+import { KnowledgeError } from "../details/knowledge/knowledgeParts";
 import { BOTS_THEME } from "../screen/botsTheme";
 import { useRetryBotChatLookup } from "../useBots";
 import { AddRoutineForm } from "./AddRoutineForm";
-import { routineScheduleLabel } from "./routineSchedule";
+import { routineScheduleCompactLabel, routineScheduleLabel } from "./routineSchedule";
 import { type BotRoutine, useBotRoutines } from "./useBotRoutines";
 
 /**
@@ -47,7 +47,8 @@ export function RoutinesCard(props: { bot: Bot }): React.ReactElement | null {
   const gt = useGT();
   const { routines, isPending, error, refresh, timeZone } = useBotRoutines(bot);
   const retryChatLookup = useRetryBotChatLookup();
-  const [adding, setAdding] = useState(false);
+  // Each opening of Add counts up, so a send from an earlier opening cannot close a later one.
+  const [adding, setAdding] = useState({ open: false, opening: 0 });
   const chatRef = bot.chatRef;
 
   return (
@@ -56,7 +57,10 @@ export function RoutinesCard(props: { bot: Bot }): React.ReactElement | null {
       testId="bot-routines-card"
       action={
         chatRef ? (
-          <PageLabelAction label={gt`Add a routine`} onClick={() => setAdding(true)}>
+          <PageLabelAction
+            label={gt`Add a routine`}
+            onClick={() => setAdding((current) => ({ open: true, opening: current.opening + 1 }))}
+          >
             <T>Add</T>
           </PageLabelAction>
         ) : null
@@ -82,7 +86,9 @@ export function RoutinesCard(props: { bot: Bot }): React.ReactElement | null {
         isPending ? (
           <RoutineSkeletons />
         ) : (
-          <PageEmpty>
+          <PageEmpty
+            hint={gt`Add one to have ${{ name: bot.manifest.name }} do something on a schedule.`}
+          >
             <T>No routines yet</T>
           </PageEmpty>
         )
@@ -95,15 +101,24 @@ export function RoutinesCard(props: { bot: Bot }): React.ReactElement | null {
         <AddRoutineDialog
           key={scopedProjectKey(bot.ref)}
           bot={bot}
-          open={adding}
-          onClose={() => setAdding(false)}
+          open={adding.open}
+          onClose={() => setAdding((current) => ({ ...current, open: false }))}
+          onSent={() => {
+            const { opening } = adding;
+            setAdding((current) =>
+              current.opening === opening ? { ...current, open: false } : current,
+            );
+          }}
         />
       ) : null}
     </PageSection>
   );
 }
 
-/** Name and schedule; the row opens its menu: pause or resume, run now, edit. */
+/**
+ * Name and a short schedule; the name keeps its room first. The row opens its menu: the full
+ * schedule and what stops or runs it now, then pause or resume, run now, edit.
+ */
 function RoutineRow({
   bot,
   routine,
@@ -135,6 +150,28 @@ function RoutineRow({
     routine.nextRunAt,
     m,
   );
+  const shortSchedule = routineScheduleCompactLabel(
+    routine.schedule,
+    timestampFormat,
+    timeZone,
+    routine.nextRunAt,
+    m,
+  );
+  const status =
+    routine.blockedByPolicy !== null
+      ? { text: routine.blockedByPolicy, alert: true }
+      : routine.lastRunStatus === "running"
+        ? { text: gt`Running now`, alert: false }
+        : routine.lastRunStatus === "failed"
+          ? {
+              text: routine.lastRunError
+                ? gt`Last run failed: ${{ error: routine.lastRunError }}`
+                : gt`Last run failed`,
+              alert: true,
+            }
+          : routine.enabled
+            ? null
+            : { text: gt`Paused`, alert: false };
 
   const act = async (run: () => Promise<AtomCommandResult<unknown, unknown>>, failure: string) => {
     if (busy || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
@@ -162,12 +199,30 @@ function RoutineRow({
           />
         }
       >
-        <span className="min-w-0 flex-1 truncate">{routine.name}</span>
-        <span className="max-w-[55%] min-w-0 shrink-0 truncate text-muted-foreground">
-          {routine.enabled ? schedule : gt`Paused`}
+        <span className="min-w-0 flex-auto truncate">{routine.name}</span>
+        {/* Shrinks ten thousand times faster than the name: a narrow row cuts the schedule first. */}
+        <span className="min-w-0 flex-[0_10000_auto] truncate text-muted-foreground">
+          {routine.enabled ? shortSchedule : gt`Paused`}
         </span>
       </MenuTrigger>
       <MenuPopup align="end">
+        <div
+          data-testid="bot-routine-menu-status"
+          className="flex max-w-72 min-w-0 flex-col gap-0.5 px-2 py-1.5 text-xs"
+        >
+          <span className="text-muted-foreground wrap-break-word">{schedule}</span>
+          {status ? (
+            <span
+              className={cn(
+                "wrap-anywhere",
+                status.alert ? "text-destructive-foreground" : "text-muted-foreground",
+              )}
+            >
+              {status.text}
+            </span>
+          ) : null}
+        </div>
+        <MenuSeparator />
         <MenuItem
           disabled={!canOperate || busy}
           onClick={() =>
@@ -219,10 +274,13 @@ function AddRoutineDialog({
   bot,
   open,
   onClose,
+  onSent,
 }: {
   bot: Bot;
   open: boolean;
   onClose: () => void;
+  /** Closes the dialog only while it is still the opening the request was sent from. */
+  onSent: () => void;
 }) {
   const gt = useGT();
   const name = bot.manifest.name;
@@ -243,7 +301,7 @@ function AddRoutineDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <AddRoutineForm bot={bot} onSent={onClose} />
+          <AddRoutineForm bot={bot} onSent={onSent} />
         </DialogPanel>
       </DialogPopup>
     </Dialog>
@@ -252,15 +310,8 @@ function AddRoutineDialog({
 
 function RoutinesError(props: { children: React.ReactNode; onRetry: () => void }) {
   return (
-    <div
-      role="alert"
-      className="flex min-w-0 items-center justify-between gap-3 px-4.5 py-3"
-      data-routines-error
-    >
-      <p className="min-w-0 text-sm text-destructive wrap-break-word">{props.children}</p>
-      <Button size="xs" variant="outline" className="shrink-0" onClick={props.onRetry}>
-        <T>Retry</T>
-      </Button>
+    <div className="px-4.5" data-routines-error>
+      <KnowledgeError onRetry={props.onRetry}>{props.children}</KnowledgeError>
     </div>
   );
 }

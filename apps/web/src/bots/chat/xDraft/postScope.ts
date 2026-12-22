@@ -26,6 +26,11 @@ export type Scope = {
 };
 export const PostScope = createContext<Scope | null>(null);
 
+export function postTime(batch: string) {
+  const time = /^\d{4}-\d\d-\d\d_(\d\d)(\d\d)/.exec(batch);
+  return time ? `${time[1]}:${time[2]}` : null;
+}
+
 export function postFor(
   config: XWriterConfig,
   account: string,
@@ -44,10 +49,29 @@ export function postFor(
 }
 
 // Derivable after a restart without another mutable index. One conversation per brief.
-export function postRef(bot: Bot, post: Post): ScopedThreadRef {
+export function legacyPostRef(bot: Bot, post: Post): ScopedThreadRef {
   return {
     environmentId: bot.ref.environmentId,
     threadId: ThreadId.make(`xpost-${bot.ref.projectId}-${post.account}-${post.batch}`),
+  };
+}
+
+export function postRef(
+  bot: Bot,
+  post: Post,
+  legacy?: { projectId: string; title: string } | null,
+): ScopedThreadRef {
+  // Old IDs lost the account boundary. The generated chat title retained it.
+  if (
+    legacy?.projectId === bot.ref.projectId &&
+    ((!post.account.includes("-") && !post.batch.includes("-")) ||
+      legacy.title.endsWith(` ${post.account}/${post.batch}`))
+  ) {
+    return legacyPostRef(bot, post);
+  }
+  return {
+    environmentId: bot.ref.environmentId,
+    threadId: ThreadId.make(`xpost-${bot.ref.projectId}.${post.account}.${post.batch}`),
   };
 }
 
@@ -63,7 +87,8 @@ export function postTurn(message: Send, scope: Scope | null): Send {
       threadId: chatRef.threadId,
       message: {
         ...input.message,
-        text: m(msg`X post chat [${{ run }}]\n${{ message: input.message.text }}`),
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- The writer and postMessage parse this literal prefix.
+        text: `X post chat [${run}]\n${input.message.text}`,
       },
       ...(existing
         ? {}

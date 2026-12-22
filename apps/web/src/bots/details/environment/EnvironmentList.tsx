@@ -76,7 +76,9 @@ export function EnvironmentPageShell({
           <ChevronLeftIcon />
         </Button>
         <div className="flex min-w-0 flex-1 flex-col">
-          <h3 className="truncate text-base font-semibold">{title}</h3>
+          <h3 className="line-clamp-2 text-base leading-5 font-semibold wrap-break-word">
+            {title}
+          </h3>
           {subtitle ? (
             <p className="truncate text-xs leading-4 text-muted-foreground">{subtitle}</p>
           ) : null}
@@ -120,11 +122,11 @@ export function EnvironmentFileRow({
 export function groupTitle(gt: ReturnType<typeof useGT>, group: EnvironmentGroupId): string {
   switch (group) {
     case "skills":
-      return gt`Skills & modes`;
+      return gt`Skill and mode files`;
     case "rules":
-      return gt`Rules & data`;
+      return gt`Rules and data`;
     case "tools":
-      return gt`Tools & scripts`;
+      return gt`Tools and scripts`;
   }
 }
 

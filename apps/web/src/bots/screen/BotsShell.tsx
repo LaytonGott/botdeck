@@ -14,6 +14,8 @@ import { BotMemoryDialog } from "../newBot/BotMemoryDialog";
 import { NewBotDialog } from "../newBot/NewBotDialog";
 import { RoomView } from "../rooms/RoomView";
 import { RosterColumn } from "../roster/RosterColumn";
+import { TemplateGallery } from "../templates/TemplateGallery";
+import { TemplateReviewDialog } from "../templates/TemplateReviewDialog";
 import { useBots } from "../useBots";
 import { BOTS_THEME } from "./botsTheme";
 import { BotPageWindow } from "./BotPageWindow";
@@ -114,6 +116,8 @@ export function BotsShell(): React.ReactElement {
       </div>
       <NewBotDialog />
       <BotMemoryDialog />
+      <TemplateGallery />
+      <TemplateReviewDialog />
     </SidebarInset>
   );
 }

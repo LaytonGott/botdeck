@@ -111,7 +111,7 @@ export function PostMessage({
             scope.finished.saved === saved &&
             scope.finished.text.trim() === body.trim()
               ? gt`Finished · Review again`
-              : gt`Finish Post`}
+              : gt`Finish post`}
           </Button>
         )}
         {children}

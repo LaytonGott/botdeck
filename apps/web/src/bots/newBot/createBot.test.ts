@@ -402,6 +402,26 @@ describe("createBot with skills for new bots", () => {
     record: null,
   });
 
+  it("writes a hand-made default skill and its nested files to both skill folders", async () => {
+    const files = { "SKILL.md": grok, "reference.md": "Reference", "notes/extra.md": "Extra" };
+    const main = memoryBotFolder(
+      "/bots/main",
+      Object.fromEntries(
+        Object.entries(files).map(([path, text]) => [".claude/skills/grok-link/" + path, text]),
+      ),
+    );
+    const read = await readSkillPackage(main, "grok-link");
+    if (!read.ok) throw new Error("grok-link should read");
+    const deps = { ...setup(), newBotSkills: async () => [read.skill] };
+    expect((await createBot(deps, values, "~/Bots")).ok).toBe(true);
+    const written = new Map(
+      deps.writeFile.mock.calls.map(([input]) => [input.relativePath, input.contents]),
+    );
+    for (const [file, text] of Object.entries(files)) {
+      for (const path of skillFilePaths("grok-link", file)) expect(written.get(path)).toBe(text);
+    }
+  });
+
   it("copies a GitHub skill with its companion files, record and protections", async () => {
     const pdf = "---\nname: pdf\ndescription: Fill PDF forms.\n---\n\nRead forms.md first.\n";
     const forms = "# Forms\n";

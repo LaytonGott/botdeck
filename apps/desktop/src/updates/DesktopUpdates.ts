@@ -41,6 +41,7 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import { UpdateNotVerifiedError } from "./updateSignature.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -228,6 +229,8 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
+
+const isUpdateNotVerifiedError = Schema.is(UpdateNotVerifiedError);
 
 const {
   logInfo: logUpdaterInfo,
@@ -744,7 +747,10 @@ export const make = Effect.gen(function* () {
           function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
             yield* updateState((current) =>
-              reduceDesktopUpdateStateOnDownloadFailure(current, `${error.message} ${cause}`),
+              reduceDesktopUpdateStateOnDownloadFailure(
+                current,
+                isUpdateNotVerifiedError(error.cause) ? error.message : `${error.message} ${cause}`,
+              ),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,

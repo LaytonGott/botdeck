@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { isSafeSkillPath, isValidSkillName } from "./skillChecks";
+import { parseStoredSkillCheck, type SkillModelCheck } from "./skillModelCheck";
 
 /**
  * Where an added GitHub skill lands in the bot's folder, how it is recorded in `.bot/skills.json`,
@@ -25,7 +26,37 @@ export interface GitHubSkillRecord {
   readonly denyRulesAdded: readonly string[];
   /** Set until every file is written, so Remove or adding it again can finish a broken install. */
   readonly installing: boolean;
+  /**
+   * Files of this skill that an install emptied because the approved version dropped them. The
+   * server can't delete, so these are the only empty files the tamper check expects to find.
+   */
+  readonly placeholders?: readonly string[];
+  /** Set while its files sit in `.bot/skills-quarantine/<name>/` because they changed. */
+  readonly quarantine?: SkillQuarantine;
+  /** What the model check said when it was added; absent when the check didn't run. */
+  readonly modelCheck?: SkillModelCheck;
 }
+
+export interface SkillQuarantine {
+  readonly at: string;
+  /** Files kept in the quarantine folder, as `<copy>/<path>` (see `quarantineFilePath`). */
+  readonly files: readonly string[];
+  /** Files left in place because they couldn't be read or copied, as `<copy>/<path>`. */
+  readonly unsaved: readonly string[];
+  /** A folder couldn't be listed in full, so files may be missing from the review. */
+  readonly incomplete: boolean;
+}
+
+/** Whether a quarantine left files where they were, or couldn't list a folder in full. */
+export function hasQuarantineGaps(quarantine: SkillQuarantine | undefined): boolean {
+  return quarantine !== undefined && (quarantine.unsaved.length > 0 || quarantine.incomplete);
+}
+
+/** Which of the two skill folders a file was in, or `approved` for the text that was approved. */
+export type QuarantineCopy = SkillCopy | "approved";
+export type SkillCopy = "claude" | "agents";
+
+export const SKILLS_QUARANTINE_PATH = ".bot/skills-quarantine";
 
 export interface SkillsRecordFile {
   readonly version: 1;
@@ -39,6 +70,58 @@ export function skillFolders(name: string): string[] {
 
 export function skillFilePaths(name: string, path: string): string[] {
   return skillFolders(name).map((folder) => `${folder}/${path}`);
+}
+
+/** Both skill folders, named the way the quarantine folder keeps them apart. */
+export function skillCopies(name: string): { copy: SkillCopy; folder: string }[] {
+  const [claude, agents] = skillFolders(name);
+  return [
+    { copy: "claude", folder: claude! },
+    { copy: "agents", folder: agents! },
+  ];
+}
+
+export function skillQuarantineFolder(name: string): string {
+  return `${SKILLS_QUARANTINE_PATH}/${name}`;
+}
+
+/**
+ * A kept file's name in the quarantine folder. No copy is ever named SKILL.md, so wherever that
+ * folder resolves, even through a linked parent into a skills folder, nothing in it loads.
+ */
+export function quarantineFileName(entry: string): string {
+  return `${entry}.quarantined`;
+}
+
+export function quarantineFilePath(name: string, entry: string): string {
+  return `${skillQuarantineFolder(name)}/${quarantineFileName(entry)}`;
+}
+
+const QUARANTINE_ENTRY = /^(?:claude|agents|approved)\//;
+
+function quarantineEntries(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (entry): entry is string =>
+          typeof entry === "string" && QUARANTINE_ENTRY.test(entry) && isSafeSkillPath(entry),
+      )
+    : [];
+}
+
+function asQuarantine(value: unknown): SkillQuarantine | undefined {
+  if (!isRecord(value) || !Array.isArray(value.files)) return undefined;
+  return {
+    at: typeof value.at === "string" ? value.at : "",
+    files: quarantineEntries(value.files),
+    unsaved: quarantineEntries(value.unsaved),
+    incomplete: value.incomplete === true,
+  };
+}
+
+function asPlaceholders(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((path): path is string => typeof path === "string" && isSafeSkillPath(path))
+    : [];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,6 +160,9 @@ function asSkillRecord(value: unknown): GitHubSkillRecord | null {
         ),
       )
     : {};
+  const quarantine = asQuarantine(value.quarantine);
+  const placeholders = asPlaceholders(value.placeholders);
+  const modelCheck = parseStoredSkillCheck(value.modelCheck);
   return {
     name: value.name,
     source: { owner: source.owner, repo: source.repo, path: source.path },
@@ -88,6 +174,9 @@ function asSkillRecord(value: unknown): GitHubSkillRecord | null {
       ? skillDenyRules(value.name).filter((rule) => added.includes(rule))
       : [],
     installing: value.installing === true,
+    ...(placeholders.length > 0 ? { placeholders } : {}),
+    ...(quarantine ? { quarantine } : {}),
+    ...(modelCheck === null ? {} : { modelCheck }),
   };
 }
 
@@ -97,6 +186,72 @@ function asSkillRecord(value: unknown): GitHubSkillRecord | null {
  */
 export function parseSkillsRecord(text: string | null): SkillsRecordFile | null {
   if (text === null || text.trim() === "") return { version: 1, skills: [] };
+  return readSkillsRecord(text)?.record ?? null;
+}
+
+/**
+ * For the tamper check, which must not pass a skill it can't see: null also when the file is
+ * blank, two entries share a name, or an entry, or any file, rule or quarantine entry in it,
+ * would be dropped by `parseSkillsRecord`.
+ */
+export function parseSkillsRecordStrict(text: string): SkillsRecordFile | null {
+  const read = text.trim() === "" ? null : readSkillsRecord(text);
+  if (read === null || read.exact !== read.total) return null;
+  const names = new Set(read.record.skills.map((skill) => skill.name));
+  return names.size === read.record.skills.length ? read.record : null;
+}
+
+/**
+ * For any change written back to skills.json: a record that isn't there starts empty, but a blank
+ * one, or one with an entry that doesn't read as a skill, is refused, since writing the parsed
+ * list back would drop that entry and the tamper check that blocks on it.
+ */
+export function parseSkillsRecordForWrite(text: string | null): SkillsRecordFile | null {
+  return text === null ? { version: 1, skills: [] } : parseSkillsRecordStrict(text);
+}
+
+function arrayLength(value: unknown): number | undefined {
+  return Array.isArray(value) ? value.length : undefined;
+}
+
+/** Absent, or there with the type it is written with. */
+function absentOr(value: unknown, type: "string" | "boolean"): boolean {
+  return value === undefined || typeof value === type;
+}
+
+/** Absent, or a list of exactly `kept` entries, so none was dropped. */
+function absentOrList(value: unknown, kept: number): boolean {
+  return value === undefined || arrayLength(value) === kept;
+}
+
+/**
+ * Whether parsing kept everything the entry holds, so writing it back loses nothing: no file,
+ * rule, placeholder or quarantine entry dropped, and no field of the wrong type read as its default.
+ */
+function keepsEverything(value: unknown, skill: GitHubSkillRecord): boolean {
+  if (!isRecord(value) || !isRecord(value.files)) return false;
+  const { quarantine } = value;
+  const kept = skill.quarantine;
+  return (
+    Object.keys(value.files).length === Object.keys(skill.files).length &&
+    absentOr(value.installing, "boolean") &&
+    absentOr(value.scriptsIncluded, "boolean") &&
+    absentOr(value.approvedAt, "string") &&
+    absentOrList(value.placeholders, (skill.placeholders ?? []).length) &&
+    absentOrList(value.denyRulesAdded, skill.denyRulesAdded.length) &&
+    (quarantine === undefined ||
+      (kept !== undefined &&
+        isRecord(quarantine) &&
+        arrayLength(quarantine.files) === kept.files.length &&
+        absentOrList(quarantine.unsaved, kept.unsaved.length) &&
+        absentOr(quarantine.incomplete, "boolean") &&
+        absentOr(quarantine.at, "string")))
+  );
+}
+
+function readSkillsRecord(
+  text: string,
+): { total: number; exact: number; record: SkillsRecordFile } | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -104,10 +259,15 @@ export function parseSkillsRecord(text: string | null): SkillsRecordFile | null 
     return null;
   }
   if (!isRecord(value) || !Array.isArray(value.skills)) return null;
-  return {
-    version: 1,
-    skills: value.skills.map(asSkillRecord).filter((skill) => skill !== null),
-  };
+  const skills: GitHubSkillRecord[] = [];
+  let exact = 0;
+  for (const entry of value.skills) {
+    const skill = asSkillRecord(entry);
+    if (skill === null) continue;
+    skills.push(skill);
+    if (keepsEverything(entry, skill)) exact += 1;
+  }
+  return { total: value.skills.length, exact, record: { version: 1, skills } };
 }
 
 export function serializeSkillsRecord(record: SkillsRecordFile): string {
@@ -204,6 +364,15 @@ export function sha256Hex(text: string): string {
   return bytesToHex(sha256(utf8ToBytes(text)));
 }
 
+function pathSeparator(botsFolder: string): string {
+  return /^(?:[a-z]:\\|\\\\)/i.test(botsFolder) ? "\\" : "/";
+}
+
+/** The folder every cloned repository sits under: `.skill-cache` in the bots folder. */
+export function skillCacheRoot(botsFolder: string): string {
+  return [botsFolder.replace(/[\\/]+$/, ""), ".skill-cache"].join(pathSeparator(botsFolder));
+}
+
 /** The cache folder a repository is cloned to, under the bots folder: `.skill-cache/<owner>/<repo>/<sha>`. */
 export function skillCachePath(
   botsFolder: string,
@@ -211,6 +380,5 @@ export function skillCachePath(
   repo: string,
   sha: string,
 ): string {
-  const separator = /^(?:[a-z]:\\|\\\\)/i.test(botsFolder) ? "\\" : "/";
-  return [botsFolder.replace(/[\\/]+$/, ""), ".skill-cache", owner, repo, sha].join(separator);
+  return [skillCacheRoot(botsFolder), owner, repo, sha].join(pathSeparator(botsFolder));
 }

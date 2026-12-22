@@ -24,8 +24,14 @@ import {
 import { skillCachePath } from "./skillInstall";
 
 export type FileReadResult =
-  | { readonly ok: true; readonly exists: boolean; readonly text: string }
-  | { readonly ok: false; readonly reason: "binary" | "unreadable" };
+  | {
+      readonly ok: true;
+      readonly exists: boolean;
+      readonly text: string;
+      /** Reached through a link out of the folder it was read from. */
+      readonly readOnly?: boolean;
+    }
+  | { readonly ok: false; readonly reason: "binary" | "too-large" | "unreadable" };
 
 export interface SkillSourceDeps {
   /** GET from api.github.com; null on any failure, with the HTTP status when there was one. */

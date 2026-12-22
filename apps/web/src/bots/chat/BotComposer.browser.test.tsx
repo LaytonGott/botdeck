@@ -49,8 +49,15 @@ const state = vi.hoisted(() => {
     startTurn: vi.fn(),
     interruptTurn: vi.fn(),
     toast: vi.fn(),
+    /** The GitHub skills check each send waits for; resolves to the skills it quarantined. */
+    checkSkills: vi.fn(),
   };
 });
+
+vi.mock(import("../details/skills/GitHubSkillsSection"), () => ({
+  useGitHubSkillsCheck: () => state.checkSkills,
+  SkillQuarantineNotices: () => null,
+}));
 
 vi.mock(import("./useBotChatItems"), async () => {
   const { useSyncExternalStore } = await import("react");
@@ -207,6 +214,7 @@ function setup() {
   state.startTurn.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.interruptTurn.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.toast.mockReset();
+  state.checkSkills.mockReset().mockResolvedValue({ quarantined: [], live: [] });
   useBotComposerDrafts.setState({ drafts: {} });
   state.setChat({ botModel: BOT_MODEL });
 }
@@ -246,6 +254,73 @@ describe("BotComposer", () => {
       }),
     );
     expect(state.startTurn.mock.calls[0]![0].input.modelSelection).toEqual(BOT_MODEL);
+  });
+
+  it("checks GitHub skills before the turn starts, and sends even when one was quarantined", async () => {
+    setup();
+    const order: string[] = [];
+    state.checkSkills.mockImplementation(async () => {
+      order.push("check");
+      return { quarantined: ["pdf"], live: [] };
+    });
+    state.startTurn.mockImplementation(async () => {
+      order.push("send");
+      return AsyncResult.success(undefined);
+    });
+    await using screen = await renderComposer();
+    await field(screen).click();
+    await userEvent.keyboard("Fill the form{Enter}");
+
+    await vi.waitFor(() => expect(order).toEqual(["check", "send"]));
+    expect(state.startTurn.mock.calls[0]![0].input.message.text).toBe("Fill the form");
+  });
+
+  it("keeps the draft when a changed skill couldn't be switched off", async () => {
+    setup();
+    state.checkSkills.mockResolvedValue({ quarantined: [], live: ["pdf"] });
+    await using screen = await renderComposer();
+    await field(screen).fill("Fill the form");
+    await screen.getByRole("button", { name: "Send" }).click();
+
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Message not sent" }),
+      ),
+    );
+    expect(state.toast.mock.calls[0]![0].description).toContain("pdf");
+    expect(state.startTurn).not.toHaveBeenCalled();
+    await expect.element(field(screen)).toHaveValue("Fill the form");
+    // Once it is switched off, the same draft goes out.
+    state.checkSkills.mockResolvedValue({ quarantined: [], live: [] });
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(state.startTurn).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the draft when the GitHub skills check can't run, and sends once it can", async () => {
+    for (const failure of ["unreadable record", "thrown"] as const) {
+      setup();
+      if (failure === "thrown") state.checkSkills.mockRejectedValue(new Error("offline"));
+      else state.checkSkills.mockResolvedValue({ quarantined: [], live: [], failed: true });
+      await using screen = await renderComposer();
+      await field(screen).fill("Hello");
+      await screen.getByRole("button", { name: "Send" }).click();
+
+      await vi.waitFor(() =>
+        expect(state.toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "error",
+            title: "Message not sent",
+            description:
+              "Couldn't check this bot's GitHub skills, so the message wasn't sent. Try again.",
+          }),
+        ),
+      );
+      expect(state.startTurn).not.toHaveBeenCalled();
+      await expect.element(field(screen)).toHaveValue("Hello");
+      state.checkSkills.mockReset().mockResolvedValue({ quarantined: [], live: [] });
+      await screen.getByRole("button", { name: "Send" }).click();
+      await vi.waitFor(() => expect(state.startTurn).toHaveBeenCalledTimes(1));
+    }
   });
 
   it("keeps the draft and shows the command's message when sending fails", async () => {

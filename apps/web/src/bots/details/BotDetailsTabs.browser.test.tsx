@@ -366,7 +366,7 @@ describe("BotDetailsBody", () => {
     ]);
     // The protocol skill every bot has is a note under Skills, not a row.
     await expect.element(screen.getByTestId("bot-skill-bot-protocol")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Plus 1 built-in skill every bot has.")).toBeVisible();
+    await expect.element(screen.getByText("Plus 2 built-in skills every bot has.")).toBeVisible();
     expect(memoryValue()).toBe("2 notes");
   });
 

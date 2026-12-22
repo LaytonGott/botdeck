@@ -38,8 +38,20 @@ export function KnowledgeError({
 
 type GT = ReturnType<typeof useGT>;
 
-/** What went wrong with a skill change, in words; null when it worked. */
-export function skillErrorText(gt: GT, result: SkillChangeResult): string | null {
+const NAMED_FILES = 3;
+
+/** The first few files by name, then how many more, so a long list can't fill the screen. */
+function fileList(gt: GT, files: readonly string[]): string {
+  const named = files.slice(0, NAMED_FILES).join(", ");
+  const more = files.length - NAMED_FILES;
+  return more > 0 ? gt`${{ files: named }} and ${{ count: more }} more` : named;
+}
+
+/**
+ * What went wrong with a skill change, in words; null when it worked. `skill` names the skill a
+ * copy failed for, where several are listed.
+ */
+export function skillErrorText(gt: GT, result: SkillChangeResult, skill?: string): string | null {
   if (result.ok) return null;
   switch (result.error) {
     case "bad-name":
@@ -49,7 +61,7 @@ export function skillErrorText(gt: GT, result: SkillChangeResult): string | null
     case "protected":
       return gt`This skill comes with every bot and stays.`;
     case "read-failed":
-      return gt`Could not read the bot's folder.`;
+      return gt`Could not read the bot's folder. Try again.`;
     case "write-failed":
       return gt`Could not write to the bot's folder.`;
     case "unverified":
@@ -58,7 +70,15 @@ export function skillErrorText(gt: GT, result: SkillChangeResult): string | null
       return gt`.bot/skills.json is not a skills list, so nothing was changed.`;
     case "bad-settings":
       return gt`.claude/settings.json is not valid JSON, so nothing was changed.`;
+    case "unsupported-files": {
+      const files = fileList(gt, result.files);
+      return skill === undefined
+        ? gt`Could not copy ${{ files }}. Use readable text files up to 200 KB each and 2 MB total.`
+        : gt`Could not copy ${{ skill }}: ${{ files }}. Use readable text files up to 200 KB each and 2 MB total.`;
+    }
+    case "linked":
+      return gt`These link somewhere else, so nothing was removed: ${{ files: fileList(gt, result.files) }}. Resolve the links, then try again.`;
     case "needs-review":
-      return gt`Copies of this skill would leave out ${{ files: result.files.join(", ") }}, which need a fresh GitHub review. Add it from GitHub on each bot instead.`;
+      return gt`Copies of this skill would leave out ${{ files: fileList(gt, result.files) }}, which need a fresh GitHub review. Add it from GitHub on each bot instead.`;
   }
 }

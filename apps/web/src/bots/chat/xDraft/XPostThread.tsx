@@ -27,7 +27,7 @@ import { BotComposer } from "../BotComposer";
 import { BotPendingCards } from "../BotPendingCards";
 import { PostMessage } from "./XDraftChips";
 import { parseFile, useBotFile, xDraftFileQuery } from "./XDraftCard";
-import { PostScope, postRef, type Selection } from "./postScope";
+import { PostScope, legacyPostRef, postRef, postTime, type Selection } from "./postScope";
 import { PostLesson } from "./XDraftQueue";
 import { BotMessageBubble } from "../BotMessageBubble";
 import { splitBubbleBlocks } from "../bubbleBlocks";
@@ -105,7 +105,10 @@ function findPostPrompt(
 
 export function XPostThread({ bot, post, back }: { bot: Bot; post: Selection; back: () => void }) {
   const gt = useGT();
-  const chatRef = postRef(bot, post);
+  const current = postRef(bot, post);
+  const currentShell = useQuietThreadShell(current);
+  const legacy = useQuietThreadShell(currentShell ? null : legacyPostRef(bot, post));
+  const chatRef = currentShell ? current : postRef(bot, post, legacy);
   const storageKey = JSON.stringify(["xwriter-selection", chatRef.environmentId, chatRef.threadId]);
   // Older rounds had three drafts and no count field.
   const count = post.count ?? 3;
@@ -121,7 +124,7 @@ export function XPostThread({ bot, post, back }: { bot: Bot; post: Selection; ba
     setReview(false);
     sessionStorage.setItem(storageKey, String(n));
   }
-  const shell = useQuietThreadShell(chatRef);
+  const shell = currentShell ?? (chatRef.threadId === current.threadId ? null : legacy);
   const existing = !!shell;
   useShownBotChat(existing ? chatRef : null);
   const { environmentId } = chatRef;
@@ -136,6 +139,13 @@ export function XPostThread({ bot, post, back }: { bot: Bot; post: Selection; ba
   const dir = `runs/${run}`;
   const brief = useBotFile(environmentId, cwd, `${dir}/brief.txt`);
   const text = useBotFile(environmentId, cwd, `${dir}/draft.txt`);
+  const firstDraft = useBotFile(
+    environmentId,
+    cwd,
+    index === 1 ? null : `runs/${account}/${batch}-a1/draft.txt`,
+  );
+  const title = (index === 1 ? text : firstDraft)?.trim().split("\n")[0];
+  const time = postTime(batch);
   const meta = readRunMeta(useBotFile(environmentId, cwd, `${dir}/run.json`));
   const final = useBotFile(environmentId, cwd, `${dir}/final.txt`)?.trim() ?? null;
   const active = shell?.runtime?.activeRunId;
@@ -277,12 +287,18 @@ export function XPostThread({ bot, post, back }: { bot: Bot; post: Selection; ba
             <ArrowLeftIcon />
             {gt`Main chat`}
           </Button>
-          <span
-            data-x-post-account=""
-            className="mr-auto min-w-0 truncate text-xs text-muted-foreground"
-          >
+          <span data-x-post-account="" className="max-w-1/3 truncate text-xs text-muted-foreground">
             {writerAccount?.handle ?? account}
           </span>
+          {time && (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{time}</span>
+          )}
+          {title && (
+            <span aria-hidden className="text-xs text-muted-foreground">
+              {"\u00b7"}
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">{title}</span>
           {edited && !locked && (
             <SharedTooltipTrigger
               label={review ? gt`Close` : gt`Preferences`}

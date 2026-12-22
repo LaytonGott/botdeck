@@ -50,7 +50,7 @@ export function PageSection({
   );
 }
 
-/** The quiet text button at the end of a section's label: "Add", "Connect apps". */
+/** The quiet text button at the end of a section's label: "Add", "Link apps". */
 export const PAGE_LABEL_ACTION =
   "-my-1 shrink-0 rounded-md px-1 py-1 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64";
 
@@ -125,11 +125,25 @@ export function PageRow({
   );
 }
 
-/** An empty card's one centered grey line. */
-export function PageEmpty({ children }: { children: ReactNode }): React.ReactElement {
+/** An empty card's one centered grey line, and an optional smaller hint under it. */
+export function PageEmpty({
+  children,
+  hint,
+}: {
+  children: ReactNode;
+  hint?: ReactNode;
+}): React.ReactElement {
+  if (hint === undefined) {
+    return (
+      <p className={cn("px-4.5 py-4.5 text-center wrap-break-word", BOTS_THEME.pageText)}>
+        {children}
+      </p>
+    );
+  }
   return (
-    <p className={cn("px-4.5 py-4.5 text-center wrap-break-word", BOTS_THEME.pageText)}>
-      {children}
-    </p>
+    <div className="flex min-w-0 flex-col gap-1 px-4.5 py-4.5 text-center wrap-break-word">
+      <p className={BOTS_THEME.pageText}>{children}</p>
+      <p className="text-xs text-muted-foreground">{hint}</p>
+    </div>
   );
 }
