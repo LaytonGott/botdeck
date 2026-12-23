@@ -25,6 +25,7 @@ import { useBotsScreenStore, type NewBotPreset } from "../screen/botsScreenStore
 import { BOTS_THEME } from "../screen/botsTheme";
 import { useOpenBot } from "../screen/useSelectedBot";
 import { useOwnerName } from "../newBot/ownerName";
+import { ConnectProviderHint } from "./ConnectProviderHint";
 import { exampleBotCards } from "./exampleBots";
 import { useDefaultBotModel } from "./useDefaultBotModel";
 
@@ -81,7 +82,17 @@ export function BotsEmptyState(): React.ReactElement {
 
 function ExampleBotsOn({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const modelSelection = useDefaultBotModel(environmentId);
-  return <ExampleBots target={modelSelection ? { environmentId, modelSelection } : null} />;
+  return (
+    <>
+      {modelSelection ? null : (
+        <ConnectProviderHint
+          environmentId={environmentId}
+          className={cn(BOTS_THEME.card, "w-full px-4 py-3")}
+        />
+      )}
+      <ExampleBots target={modelSelection ? { environmentId, modelSelection } : null} />
+    </>
+  );
 }
 
 async function createExample(

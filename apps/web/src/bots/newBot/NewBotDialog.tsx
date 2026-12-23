@@ -115,8 +115,9 @@ function OwnerPrompt({ onChoose }: { onChoose: (name: string) => void }) {
 
 export function NewBotDialog(): React.ReactElement | null {
   const gt = useGT();
-  const { open, preset } = useBotsScreenStore((state) => state.newBot);
+  const { open, preset, draft } = useBotsScreenStore((state) => state.newBot);
   const closeNewBot = useBotsScreenStore((state) => state.closeNewBot);
+  const keepNewBotDraft = useBotsScreenStore((state) => state.keepNewBotDraft);
   const { bots, isPending, hasFailedReads } = useBots();
   const [owner, setOwner] = useOwnerName();
   const connected = useEnvironments().environments.filter(
@@ -138,7 +139,7 @@ export function NewBotDialog(): React.ReactElement | null {
   const busy = status === "creating";
   const environmentId =
     connected.length === 1 ? (connected[0]?.environmentId ?? null) : primaryEnvironmentId;
-  const initialValues: BotFormValues = {
+  const initialValues: BotFormValues = draft?.values ?? {
     ...EMPTY_BOT_FORM_VALUES,
     ...(preset ? { name: preset.name, description: jobFromPreset(preset) } : {}),
     environmentId,
@@ -204,12 +205,14 @@ export function NewBotDialog(): React.ReactElement | null {
             <BotForm
               key={openings}
               initialValues={initialValues}
+              initialFace={draft?.face}
               existingHandles={existingHandles}
               defaultModelSource={EnvironmentDefaultModel}
               busy={busy}
               error={formError}
               onSubmit={(values, face = null) => void submit(values, face)}
               onCancel={cancel}
+              onConnect={(values, face) => keepNewBotDraft({ values, face })}
             />
           </>
         ) : (

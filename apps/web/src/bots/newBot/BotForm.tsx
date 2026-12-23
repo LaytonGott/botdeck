@@ -22,6 +22,7 @@ import { useEnvironments } from "~/state/environments";
 import { AvatarPicker } from "../avatar/AvatarPicker";
 import { BOT_PALETTE_CLASSES } from "../avatar/botPaletteClasses";
 import type { BotAvatarColor, BotAvatarSpec } from "../botManifest";
+import { ConnectProviderHint } from "../empty/ConnectProviderHint";
 import { type BotAccentClasses, botAccent } from "../screen/botsTheme";
 import { accentButtonClassName } from "./accentButton";
 import { BotEffortField } from "./BotEffortField";
@@ -38,6 +39,8 @@ import {
 
 interface BotFormProps {
   readonly initialValues: BotFormValues;
+  /** The face to start on; a random one when omitted. */
+  readonly initialFace?: BotAvatarSpec | undefined;
   /** Handles already taken on each environment, for the handle-taken check. */
   readonly existingHandles: (environmentId: EnvironmentId | null) => ReadonlyArray<string>;
   readonly busy: boolean;
@@ -46,6 +49,8 @@ interface BotFormProps {
   /** Also hands over the picked face, or null for the one made from the handle. */
   readonly onSubmit: (values: BotFormValues, avatar: BotAvatarSpec | null) => void;
   readonly onCancel: () => void;
+  /** Hands over the draft before Connect leaves for the setup page. */
+  readonly onConnect?: (values: BotFormValues, face: BotAvatarSpec) => void;
   /** Resolves the model a new bot starts on at the destination, used until one is picked. */
   readonly defaultModelSource?: ComponentType<EnvironmentDefaultModelProps>;
 }
@@ -138,17 +143,19 @@ function createAccent(face: BotAvatarSpec, handle: string): BotAccentClasses {
 
 export function BotForm({
   initialValues,
+  initialFace,
   existingHandles,
   busy,
   error,
   onSubmit,
   onCancel,
+  onConnect,
   defaultModelSource: DefaultModelSource,
 }: BotFormProps) {
   const gt = useGT();
   const [values, setValues] = useState(initialValues);
   // A new bot starts on a random face; `avatar` holds only a face picked since.
-  const [startingFace] = useState(randomBotAvatar);
+  const [startingFace] = useState(() => initialFace ?? randomBotAvatar());
   const [avatar, setAvatar] = useState<BotAvatarSpec | null>(null);
   const face = avatar ?? startingFace;
   const [touched, setTouched] = useState<ReadonlySet<FieldKey>>(new Set());
@@ -289,6 +296,12 @@ export function BotForm({
           disabled={busy}
           onChange={(next) => update("model", { modelSelection: next, environmentId })}
         />
+        {environmentId !== null && modelSelection === null ? (
+          <ConnectProviderHint
+            environmentId={environmentId}
+            onConnect={() => onConnect?.({ ...values, environmentId }, face)}
+          />
+        ) : null}
         {shownErrors.has("environment-required") && showEnvironmentSelect ? (
           <FieldError>
             <T>Pick an environment</T>

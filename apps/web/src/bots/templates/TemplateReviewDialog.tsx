@@ -29,6 +29,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { BotAvatarFace } from "../avatar/BotAvatarFace";
 import { ConnectAppsHint } from "../details/connections/ConnectAppsHint";
 import { SkillWarnings } from "../details/skills/SkillReviewIssues";
+import { ConnectProviderHint } from "../empty/ConnectProviderHint";
 import { useDefaultBotModel } from "../empty/useDefaultBotModel";
 import { useBotsFolder } from "../newBot/botsFolder";
 import type { CreateBotDeps } from "../newBot/createBot";
@@ -181,6 +182,7 @@ function Review({ shared }: { shared: SharedTemplate }) {
 function OpenReview({ review }: { review: TemplateReview }) {
   const gt = useGT();
   const close = useBotsScreenStore((state) => state.closeTemplateReview);
+  const keepEnvironment = useBotsScreenStore((state) => state.keepTemplateReviewEnvironment);
   const finish = useBotsScreenStore((state) => state.finishTemplateReview);
   const { state, retry } = useLoadedTemplate(review.gistId);
   const { bots } = useBots();
@@ -188,7 +190,7 @@ function OpenReview({ review }: { review: TemplateReview }) {
     (environment) => environment.connection.phase === "connected",
   );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const [pickedId, setPickedId] = useState<EnvironmentId | null>(null);
+  const [pickedId, setPickedId] = useState<EnvironmentId | null>(review.environmentId ?? null);
   /** The last failed try; Add bot goes on with the same bot. */
   const [unfinished, setUnfinished] = useState<AddTemplateBotResult | null>(null);
   const environmentId =
@@ -314,10 +316,12 @@ function OpenReview({ review }: { review: TemplateReview }) {
                 <T>No environment is connected. Connect one, then add the bot.</T>
               )}
             </p>
-          ) : shared && !modelSelection ? (
-            <p className="mt-3 text-sm text-muted-foreground">
-              <T>Set up a model provider first, then add the bot.</T>
-            </p>
+          ) : shared && environmentId && !modelSelection ? (
+            <ConnectProviderHint
+              environmentId={environmentId}
+              className="mt-3"
+              onConnect={() => keepEnvironment(environmentId)}
+            />
           ) : null}
         </DialogPanel>
         <DialogFooter>

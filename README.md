@@ -13,7 +13,9 @@ Choose an installer from [BotDeck Releases](https://github.com/LaytonGott/botdec
 
 ## Connect your account
 
-Install [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://github.com/openai/codex). In a terminal, run `claude` or `codex` and follow the sign-in prompts with your own account. Restart BotDeck, pick that provider, and choose a folder for your first bot. Your provider's usage limits and charges still apply.
+The first time you open BotDeck it shows a setup page. Click **Set up** next to Claude or ChatGPT. BotDeck installs it if it is missing, then opens the sign-in page in your browser. Use your own Claude or ChatGPT account. Your provider's usage limits and charges still apply.
+
+To do this later, click **Connect** on the bots screen or open **Settings > Providers**.
 
 ## Updates
 

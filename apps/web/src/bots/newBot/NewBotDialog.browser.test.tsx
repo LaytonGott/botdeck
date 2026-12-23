@@ -84,6 +84,13 @@ vi.mock("./useCreateBot", () => ({
     resume: fakes.resume,
   }),
 }));
+vi.mock("../empty/ConnectProviderHint", () => ({
+  ConnectProviderHint: ({ onConnect }: { onConnect?: () => void }) => (
+    <button type="button" onClick={onConnect}>
+      Connect
+    </button>
+  ),
+}));
 vi.mock("./BotModelField", async () => {
   const [{ createModelSelection }, { ProviderInstanceId }, { Button }] = await Promise.all([
     import("@t3tools/shared/model"),
@@ -464,6 +471,27 @@ describe("NewBotDialog", () => {
       SUBMITTED,
       expect.objectContaining({ shape: expect.any(String) }),
     );
+  });
+
+  it("brings the draft back after leaving to connect a provider", async () => {
+    resetFakes();
+    fakes.defaultModel = null;
+    useBotsScreenStore.getState().openNewBot();
+    let kept = useBotsScreenStore.getState().newBot;
+    {
+      await using _screen = await renderScreen();
+      await nameInput().fill("Scout");
+      await jobInput().fill(JOB);
+      await page.getByRole("button", { name: "Connect", exact: true }).click();
+      kept = useBotsScreenStore.getState().newBot;
+    }
+    fakes.defaultModel = MODEL;
+    useBotsScreenStore.setState({ newBot: kept });
+    await using _back = await renderScreen();
+    await expect.element(nameInput()).toHaveValue("Scout");
+    await expect.element(jobInput()).toHaveValue(JOB);
+    await createButton().click();
+    expect(fakes.create).toHaveBeenCalledWith(expect.anything(), kept.draft?.face);
   });
 
   it("is disabled and says so while the bot is being created", async () => {

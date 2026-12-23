@@ -1,10 +1,19 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import { create } from "zustand";
+
+import type { BotAvatarSpec } from "../botManifest";
+import type { BotFormValues } from "../newBot/botFormValues";
 
 export interface NewBotPreset {
   readonly name: string;
   readonly title: string;
   readonly description: string;
+}
+
+/** A half-filled New Bot form, kept while its user is away connecting a provider. */
+export interface NewBotDraft {
+  readonly values: BotFormValues;
+  readonly face: BotAvatarSpec;
 }
 
 export type BotDetailsTab = "settings" | "knowledge";
@@ -13,10 +22,16 @@ export type BotDetailsTab = "settings" | "knowledge";
 export interface TemplateReview {
   readonly gistId: string;
   readonly from: "gallery" | "link";
+  /** The computer picked before leaving to connect a provider on it. */
+  readonly environmentId?: EnvironmentId;
 }
 
 export interface BotsScreenState {
-  readonly newBot: { readonly open: boolean; readonly preset: NewBotPreset | null };
+  readonly newBot: {
+    readonly open: boolean;
+    readonly preset: NewBotPreset | null;
+    readonly draft?: NewBotDraft;
+  };
   readonly editingBot: ScopedProjectRef | null;
   readonly memoryBot: ScopedProjectRef | null;
   /** null until the user toggles it; then the width default applies (see useBotDetailsPanel). */
@@ -27,6 +42,7 @@ export interface BotsScreenState {
   readonly templateReview: TemplateReview | null;
   openNewBot(preset?: NewBotPreset): void;
   closeNewBot(): void;
+  keepNewBotDraft(draft: NewBotDraft): void;
   openEditBot(ref: ScopedProjectRef): void;
   closeEditBot(): void;
   openMemory(ref: ScopedProjectRef): void;
@@ -36,6 +52,7 @@ export interface BotsScreenState {
   openTemplateGallery(): void;
   closeTemplateGallery(): void;
   reviewTemplate(review: TemplateReview): void;
+  keepTemplateReviewEnvironment(environmentId: EnvironmentId): void;
   /** Closes the review; one opened from the gallery goes back to it unless the bot was added. */
   closeTemplateReview(added?: boolean): void;
   /** Closes `review` once its bot was added; false, changing nothing, when another one is open. */
@@ -52,6 +69,7 @@ export const useBotsScreenStore = create<BotsScreenState>((set, get) => ({
   templateReview: null,
   openNewBot: (preset) => set({ newBot: { open: true, preset: preset ?? null } }),
   closeNewBot: () => set({ newBot: { open: false, preset: null } }),
+  keepNewBotDraft: (draft) => set(({ newBot }) => ({ newBot: { ...newBot, draft } })),
   openEditBot: (editingBot) => set({ editingBot, detailsOpen: true }),
   closeEditBot: () => set({ editingBot: null }),
   openMemory: (memoryBot) => set({ memoryBot }),
@@ -66,6 +84,10 @@ export const useBotsScreenStore = create<BotsScreenState>((set, get) => ({
     set(({ templateReview }) => ({
       templateReview: templateReview?.gistId === review.gistId ? templateReview : review,
       templateGalleryOpen: false,
+    })),
+  keepTemplateReviewEnvironment: (environmentId) =>
+    set(({ templateReview }) => ({
+      templateReview: templateReview && { ...templateReview, environmentId },
     })),
   closeTemplateReview: (added = false) =>
     set((state) => ({
